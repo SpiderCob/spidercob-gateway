@@ -3,9 +3,9 @@ package policy
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"github.com/sumeetgp/spidercob-gateway/internal/store"
 )
 
@@ -27,17 +27,20 @@ func NewEvaluator(s store.Store) *Evaluator {
 	return &Evaluator{store: s, limiter: newRateLimiter(time.Now)}
 }
 
-// principalGroupIDs resolves "user:<username>" or "agent:<client_id>"
-// (the sub claim shape internal/authserver already mints, issue #3/§5) to
-// that principal's group IDs. An unrecognized prefix or a lookup miss
-// both resolve to "no groups" -- which evaluate() already turns into
-// default-deny, so this doesn't need its own separate error path to stay
-// fail-static.
-func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]int64, error) {
-	switch {
-	case strings.HasPrefix(principal, "user:"):
-		username := strings.TrimPrefix(principal, "user:")
-		u, err := e.store.GetUserByUsername(ctx, username)
+// principalGroupIDs resolves a "user:<username>" or "agent:<client_id>"
+// subject (the sub claim shape internal/authserver already mints, issue
+// #3/§5) to that principal's group IDs. An unrecognized prefix or a
+// lookup miss both resolve to "no groups" -- which evaluate() already
+// turns into default-deny, so this doesn't need its own separate error
+// path to stay fail-static.
+func (e *Evaluator) principalGroupIDs(ctx context.Context, subject string) ([]int64, error) {
+	p, ok := principal.Parse(subject)
+	if !ok {
+		return nil, nil
+	}
+	switch p.Kind {
+	case principal.KindUser:
+		u, err := e.store.GetUserByUsername(ctx, p.Name)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
@@ -49,9 +52,8 @@ func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]
 			return nil, err
 		}
 		return groupIDs(groups), nil
-	case strings.HasPrefix(principal, "agent:"):
-		clientID := strings.TrimPrefix(principal, "agent:")
-		a, err := e.store.GetAgentByClientID(ctx, clientID)
+	case principal.KindAgent:
+		a, err := e.store.GetAgentByClientID(ctx, p.Name)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
@@ -64,10 +66,6 @@ func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]
 		}
 		return groupIDs(groups), nil
 	default:
-		// Matches the lookup-miss case above: no separate error path,
-		// just "no groups" -- evaluate() already turns that into
-		// default-deny, so an unrecognized shape stays fail-static
-		// without generating its own noisy error handling.
 		return nil, nil
 	}
 }
@@ -83,8 +81,8 @@ func groupIDs(groups []store.Group) []int64 {
 // policiesFor resolves principal's groups and fetches every policy rule
 // attached to any of them, scoped to node -- the one store round trip
 // both Decide and FilterTools build on.
-func (e *Evaluator) policiesFor(ctx context.Context, principal, node string) ([]store.Policy, error) {
-	ids, err := e.principalGroupIDs(ctx, principal)
+func (e *Evaluator) policiesFor(ctx context.Context, subject, node string) ([]store.Policy, error) {
+	ids, err := e.principalGroupIDs(ctx, subject)
 	if err != nil {
 		return nil, err
 	}

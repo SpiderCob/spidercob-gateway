@@ -3,11 +3,11 @@ package proxy
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/sumeetgp/spidercob-gateway/internal/audit"
 	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 )
 
 // auditQueueCapacity bounds the in-memory buffer between a request's own
@@ -164,19 +164,22 @@ func (g *Gateway) enqueueAudit(claims AuthClaims, action, resource string) {
 }
 
 // actorFieldsFromClaims splits an already-authenticated AuthClaims.Subject
-// ("user:<username>" or "agent:<client_id>", the same shape
-// internal/authserver mints and internal/policy.Evaluator already
-// parses this exact way) into audit.Record's two actor fields. No new
-// identity lookup -- this only formats data the proxy already has
+// ("user:<username>" or "agent:<client_id>", parsed by the shared
+// internal/principal encoding) into audit.Record's two actor fields. No
+// new identity lookup -- this only formats data the proxy already has
 // post-authentication. ActorHumanRole deliberately stays empty: role is
 // an admin-API/spider-snoop concept AuthClaims doesn't carry, unlike an
 // admin action's audit record.
 func actorFieldsFromClaims(claims AuthClaims) (nhiSubject, humanUsername string) {
-	switch {
-	case strings.HasPrefix(claims.Subject, "agent:"):
-		return claims.Subject, ""
-	case strings.HasPrefix(claims.Subject, "user:"):
-		return "", strings.TrimPrefix(claims.Subject, "user:")
+	p, ok := principal.Parse(claims.Subject)
+	if !ok {
+		return "", ""
+	}
+	switch p.Kind {
+	case principal.KindAgent:
+		return p.String(), ""
+	case principal.KindUser:
+		return "", p.Name
 	default:
 		return "", ""
 	}
