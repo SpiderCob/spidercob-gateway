@@ -15,13 +15,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/sumeetgp/spidercob-gateway/internal/audit"
 	"github.com/sumeetgp/spidercob-gateway/internal/pin"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"github.com/sumeetgp/spidercob-gateway/internal/proxy"
 	"github.com/sumeetgp/spidercob-gateway/internal/store"
 )
@@ -91,25 +91,27 @@ func (s *Server) Handler() http.Handler {
 	)
 }
 
-// actorFromContext extracts the calling principal from ctx -- mirrors
-// internal/proxy's own actorFieldsFromClaims exactly (the same
-// "agent:"/"user:" Subject-prefix convention), duplicated here rather
-// than imported since that helper is unexported and this is the only
-// other place that needs it. The claims were stashed by the gateway's
-// own bearer-token auth (proxy.Gateway.authenticate) before this tool
-// call ever reached this package -- ctx is the same request's context
-// throughout, propagated by inProcessUpstreamSession.roundTrip's
-// r.Clone(r.Context()).
+// actorFromContext extracts the calling principal from ctx using the
+// shared internal/principal Subject encoding, the same split
+// internal/proxy's own actorFieldsFromClaims does. The claims were
+// stashed by the gateway's own bearer-token auth
+// (proxy.Gateway.authenticate) before this tool call ever reached this
+// package -- ctx is the same request's context throughout, propagated by
+// inProcessUpstreamSession.roundTrip's r.Clone(r.Context()).
 func actorFromContext(ctx context.Context) (nhiSubject, humanUsername string) {
 	claims, ok := proxy.AuthClaimsFromContext(ctx)
 	if !ok {
 		return "", ""
 	}
-	switch {
-	case strings.HasPrefix(claims.Subject, "agent:"):
-		return claims.Subject, ""
-	case strings.HasPrefix(claims.Subject, "user:"):
-		return "", strings.TrimPrefix(claims.Subject, "user:")
+	p, ok := principal.Parse(claims.Subject)
+	if !ok {
+		return "", ""
+	}
+	switch p.Kind {
+	case principal.KindAgent:
+		return p.String(), ""
+	case principal.KindUser:
+		return "", p.Name
 	default:
 		return "", ""
 	}
