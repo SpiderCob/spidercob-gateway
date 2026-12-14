@@ -201,3 +201,57 @@ func TestValidateAdminAccessToken_RevokedRejected(t *testing.T) {
 		t.Fatal("ValidateAdminAccessToken accepted a revoked token, want rejection")
 	}
 }
+
+// Finding #9: every client_credentials failure -- wrong secret, unknown client,
+// and (admin only) a valid agent that isn't allowlisted -- must produce the
+// byte-identical response, on both endpoints, so nothing about an agent's
+// existence or privileges can be learned from the error.
+func TestToken_ClientCredentials_FailuresAreIndistinguishable(t *testing.T) {
+	env := newTestEnv(t, Config{})
+	ctx := context.Background()
+	admin, _, err := env.svc.CreateAgent(ctx, "admin-backend")
+	if err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	plain, plainSecret, err := env.svc.CreateAgent(ctx, "plain-agent")
+	if err != nil {
+		t.Fatalf("CreateAgent: %v", err)
+	}
+	as, err := New(ctx, Config{
+		Issuer: "https://gw.test", Nodes: []string{"jira"},
+		Identity: env.svc, Store: env.store,
+		AdminIntegrationClientIDs: []string{admin.ClientID},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	type attempt struct{ name, resource, id, secret string }
+	attempts := []attempt{
+		{"admin: wrong secret", AdminResource, admin.ClientID, "wrong"},
+		{"admin: unknown client", AdminResource, "no-such-agent", "wrong"},
+		{"admin: valid but not allowlisted", AdminResource, plain.ClientID, plainSecret},
+		{"node: wrong secret", "jira", plain.ClientID, "wrong"},
+		{"node: unknown client", "jira", "no-such-agent", "wrong"},
+	}
+
+	var wantCode int
+	var wantBody string
+	for i, a := range attempts {
+		rec := tokenRequest(t, as, url.Values{
+			"grant_type": {grantClientCredentials}, "client_id": {a.id},
+			"client_secret": {a.secret}, "resource": {a.resource},
+		})
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: status = %d, want 401, body = %s", a.name, rec.Code, rec.Body.String())
+		}
+		if i == 0 {
+			wantCode, wantBody = rec.Code, rec.Body.String()
+			continue
+		}
+		if rec.Code != wantCode || rec.Body.String() != wantBody {
+			t.Fatalf("%s: response differs from %q\n got: %d %s\nwant: %d %s",
+				a.name, attempts[0].name, rec.Code, rec.Body.String(), wantCode, wantBody)
+		}
+	}
+}

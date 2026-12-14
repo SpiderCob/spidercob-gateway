@@ -266,33 +266,24 @@ func (a *AuthServer) resolveNode(resource string) (node string, ok bool) {
 // testable (issue #3's Testing Decisions) without waiting out a real TTL
 // or hand-forging a valid-looking token.
 func (a *AuthServer) ValidateAccessToken(node, tokenString string) (Claims, error) {
-	claims, err := parseAndVerify(a.keys, tokenString, typAccess)
-	if err != nil {
-		return Claims{}, err
-	}
-	if claims.Issuer != a.issuer {
-		return Claims{}, ErrTokenWrongIssuer
-	}
-	want := a.resourceURI(node)
-	if len(claims.Audience) != 1 || claims.Audience[0] != want {
-		return Claims{}, ErrTokenWrongAudience
-	}
-	if a.denylist.isRevoked(claims.ID) {
-		return Claims{}, ErrTokenRevoked
-	}
-	if err := a.checkSubjectLive(claims.Subject); err != nil {
-		return Claims{}, err
-	}
-	return *claims, nil
+	return a.validateAccessToken(tokenString, a.resourceURI(node))
 }
 
-// ValidateAdminAccessToken is internal/adminapi's hot-path call --
-// mirrors ValidateAccessToken exactly, just checking aud against
-// adminResourceURI instead of a specific node's resourceURI, so an
-// ordinary node-scoped token (or vice versa, an admin-scoped one
-// presented to the MCP data plane) is never interchangeable with this
-// one -- the two audiences are structurally distinct values.
+// ValidateAdminAccessToken is internal/adminapi's hot-path call -- the same
+// checks as ValidateAccessToken, against adminResourceURI instead of a
+// specific node's resourceURI, so an ordinary node-scoped token (or vice
+// versa, an admin-scoped one presented to the MCP data plane) is never
+// interchangeable with this one -- the two audiences are structurally
+// distinct values.
 func (a *AuthServer) ValidateAdminAccessToken(tokenString string) (Claims, error) {
+	return a.validateAccessToken(tokenString, a.adminResourceURI())
+}
+
+// validateAccessToken is the single implementation behind both validators
+// above (security review finding #8): signature, typ, issuer, exact audience,
+// jti denylist, and live agent revocation. Any future hardening lands here
+// once and covers the data plane and the admin API alike.
+func (a *AuthServer) validateAccessToken(tokenString, wantAudience string) (Claims, error) {
 	claims, err := parseAndVerify(a.keys, tokenString, typAccess)
 	if err != nil {
 		return Claims{}, err
@@ -300,8 +291,7 @@ func (a *AuthServer) ValidateAdminAccessToken(tokenString string) (Claims, error
 	if claims.Issuer != a.issuer {
 		return Claims{}, ErrTokenWrongIssuer
 	}
-	want := a.adminResourceURI()
-	if len(claims.Audience) != 1 || claims.Audience[0] != want {
+	if len(claims.Audience) != 1 || claims.Audience[0] != wantAudience {
 		return Claims{}, ErrTokenWrongAudience
 	}
 	if a.denylist.isRevoked(claims.ID) {
@@ -352,6 +342,22 @@ func (a *AuthServer) RevokeJTI(ctx context.Context, jti string, expiresAt time.T
 }
 
 func (a *AuthServer) mintAccessToken(sub, act, node string, ttl time.Duration) (signed string, claims *Claims, err error) {
+	// placeholder scope until Phase 3's policy engine has real scopes to grant
+	return a.mintToken(sub, act, a.resourceURI(node), "mcp:invoke", ttl)
+}
+
+// mintAdminAccessToken is scoped to adminResourceURI instead of a node, and
+// always sub'd to an agent (issue #13: the admin API's service-to-service leg
+// is NHI-only -- the human behind the request is established separately, via
+// live introspection, not by this token). Same NHI TTL posture as an
+// ordinary agent token.
+func (a *AuthServer) mintAdminAccessToken(sub string) (signed string, claims *Claims, err error) {
+	return a.mintToken(sub, "", a.adminResourceURI(), "admin:manage", a.nhiTTL)
+}
+
+// mintToken is the single implementation behind both minters above (security
+// review finding #8): claim shape, jti, timestamps and signing live here once.
+func (a *AuthServer) mintToken(sub, act, audience, scope string, ttl time.Duration) (signed string, claims *Claims, err error) {
 	jti, err := randomID()
 	if err != nil {
 		return "", nil, err
@@ -359,38 +365,12 @@ func (a *AuthServer) mintAccessToken(sub, act, node string, ttl time.Duration) (
 	now := time.Now()
 	claims = &Claims{
 		Act:   act,
-		Scope: "mcp:invoke", // placeholder scope until Phase 3's policy engine has real scopes to grant
+		Scope: scope,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    a.issuer,
 			Subject:   sub,
-			Audience:  jwt.ClaimStrings{a.resourceURI(node)},
+			Audience:  jwt.ClaimStrings{audience},
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
-			IssuedAt:  jwt.NewNumericDate(now),
-			ID:        jti,
-		},
-	}
-	signed, err = a.keys.sign(claims, typAccess)
-	return signed, claims, err
-}
-
-// mintAdminAccessToken mirrors mintAccessToken, scoped to adminResourceURI
-// instead of a node, and always sub'd to an agent (issue #13: the admin
-// API's service-to-service leg is NHI-only -- the human behind the
-// request is established separately, via live introspection, not by this
-// token). Same NHI TTL posture as an ordinary agent token.
-func (a *AuthServer) mintAdminAccessToken(sub string) (signed string, claims *Claims, err error) {
-	jti, err := randomID()
-	if err != nil {
-		return "", nil, err
-	}
-	now := time.Now()
-	claims = &Claims{
-		Scope: "admin:manage",
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    a.issuer,
-			Subject:   sub,
-			Audience:  jwt.ClaimStrings{a.adminResourceURI()},
-			ExpiresAt: jwt.NewNumericDate(now.Add(a.nhiTTL)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ID:        jti,
 		},
@@ -505,13 +485,11 @@ func (a *AuthServer) ServeToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *AuthServer) handleClientCredentials(w http.ResponseWriter, r *http.Request, node string) {
-	clientID, secret := clientCredentialsFromRequest(r)
-	agent, err := a.identity.AuthenticateAgent(r.Context(), clientID, secret)
-	if err != nil {
-		writeTokenError(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+	clientID, ok := a.authenticateClient(w, r, nil)
+	if !ok {
 		return
 	}
-	signed, claims, err := a.mintAccessToken("agent:"+agent.ClientID, "", node, a.nhiTTL)
+	signed, claims, err := a.mintAccessToken("agent:"+clientID, "", node, a.nhiTTL)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
@@ -522,29 +500,40 @@ func (a *AuthServer) handleClientCredentials(w http.ResponseWriter, r *http.Requ
 // handleAdminClientCredentials mints an AdminResource-scoped token
 // (issue #13) -- same credential check as an ordinary NHI, plus one more
 // gate ordinary node tokens don't have: the authenticated agent's
-// client_id must be in the config-designated allowlist. A non-
-// allowlisted (but otherwise valid) agent gets the exact same
-// invalid_client response as a wrong secret -- "this agent exists but
-// isn't allowed to mint admin tokens" must never be distinguishable from
-// "these credentials don't work at all," the same non-enumeration
-// posture AuthenticateAgent already takes.
+// client_id must be in the config-designated allowlist.
 func (a *AuthServer) handleAdminClientCredentials(w http.ResponseWriter, r *http.Request) {
-	clientID, secret := clientCredentialsFromRequest(r)
-	agent, err := a.identity.AuthenticateAgent(r.Context(), clientID, secret)
-	if err != nil {
-		writeTokenError(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+	clientID, ok := a.authenticateClient(w, r, func(id string) bool {
+		_, allowed := a.adminIntegrationClientIDs[id]
+		return allowed
+	})
+	if !ok {
 		return
 	}
-	if _, allowed := a.adminIntegrationClientIDs[agent.ClientID]; !allowed {
-		writeTokenError(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
-		return
-	}
-	signed, claims, err := a.mintAdminAccessToken("agent:" + agent.ClientID)
+	signed, claims, err := a.mintAdminAccessToken("agent:" + clientID)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
 	}
 	writeTokenResponse(w, signed, claims, "")
+}
+
+// authenticateClient is the one place the client_credentials grant checks an
+// agent (security review finding #9). A wrong secret, an unknown client, and
+// -- when allowed is non-nil -- a valid agent that fails the allow check all
+// write the exact same invalid_client response, so "this agent exists but
+// isn't permitted" is never distinguishable from "these credentials don't
+// work at all" (the non-enumeration posture AuthenticateAgent already takes).
+// Keeping every failure on this single write is what stops a future edit
+// from reintroducing a side channel on one endpoint only. On failure it has
+// already written the response and returns ok=false.
+func (a *AuthServer) authenticateClient(w http.ResponseWriter, r *http.Request, allowed func(clientID string) bool) (clientID string, ok bool) {
+	id, secret := clientCredentialsFromRequest(r)
+	agent, err := a.identity.AuthenticateAgent(r.Context(), id, secret)
+	if err != nil || (allowed != nil && !allowed(agent.ClientID)) {
+		writeTokenError(w, http.StatusUnauthorized, "invalid_client", "invalid client credentials")
+		return "", false
+	}
+	return agent.ClientID, true
 }
 
 // handleJWTBearer implements RFC 7523's JWT-bearer grant for Mode B
