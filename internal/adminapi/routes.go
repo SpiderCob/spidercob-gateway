@@ -267,13 +267,28 @@ func (a *AdminAPI) gateBrowserOrService(next http.HandlerFunc) http.HandlerFunc 
 	}
 }
 
+// bearerToken extracts the token from the request's Authorization header.
+// It accepts exactly what internal/proxy's parser accepts (RFC 7235 §2.1 /
+// RFC 6750): a case-insensitive "Bearer" scheme, then one or more spaces or
+// tabs, then the token. Kept as an independent copy rather than a shared
+// import because the two sit on different trust boundaries -- if one changes,
+// change the other and its table test.
 func bearerToken(r *http.Request) (string, bool) {
-	const prefix = "Bearer "
 	authz := r.Header.Get("Authorization")
-	if !strings.HasPrefix(authz, prefix) {
+	const scheme = "bearer"
+	if len(authz) <= len(scheme) || !strings.EqualFold(authz[:len(scheme)], scheme) {
 		return "", false
 	}
-	return strings.TrimPrefix(authz, prefix), true
+	switch authz[len(scheme)] {
+	case ' ', '\t':
+	default:
+		return "", false
+	}
+	token := strings.TrimSpace(authz[len(scheme)+1:])
+	if token == "" {
+		return "", false
+	}
+	return token, true
 }
 
 // logAdminAction records every successful admin mutation with both
