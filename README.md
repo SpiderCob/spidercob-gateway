@@ -92,10 +92,9 @@ next release; Homebrew is coming.
 ## Status
 
 Pre-alpha: it works end to end and is tested (unit tests plus real end-to-end runs against the compiled binary), but
-it isn't production-ready yet. Known gaps:
-
-- On streamed (SSE) responses, redaction covers secrets, card numbers and SSNs; email/phone detection, entropy and
-  injection scanning currently run on non-streamed responses only.
+it isn't production-ready yet. Streamed (SSE) responses get the same scanning as normal ones: secrets, card numbers and
+SSNs are redacted, and email/phone (when enabled), entropy and injection hits are flagged. One limit: a single match
+longer than about 512 bytes that is split across chunks could be missed.
 
 Also included: external IdP support (ID-JAG / MCP Enterprise-Managed Authorization, tested against Keycloak), CSV user
 import for teams without an identity provider, Prometheus metrics and health probes, and `spidercob-admin`, which lets

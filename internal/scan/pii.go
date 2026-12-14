@@ -171,10 +171,11 @@ func (s *PIIScanner) ScanResponse(body []byte) ([]byte, Verdict) {
 // NewResponseWindow implements StreamScanner (issue #55): windowed,
 // boundary-safe SSN and credit-card redaction for streamed (SSE)
 // responses, using the exact same plausibility (SSN) and Luhn (credit
-// card) filters ScanResponse above already applies. Email/phone
-// detection is buffered-response-only -- flag-only signals aren't part
-// of the redaction guarantee streaming needs to preserve, and windowing
-// them is deferred (issue #55 spec's Out of Scope).
+// card) filters ScanResponse above already applies. When email and/or
+// phone detection is enabled (finding #6), a flag-only window runs after
+// the redactor, so those get flagged on the streaming path exactly as on
+// the buffered one -- including a value split across chunk boundaries --
+// without rewriting any bytes.
 func (s *PIIScanner) NewResponseWindow() ResponseWindow {
 	rules := []patternRule{
 		{
@@ -190,5 +191,18 @@ func (s *PIIScanner) NewResponseWindow() ResponseWindow {
 			redaction: creditCardRedaction,
 		},
 	}
-	return &windowedRedactor{scanner: s.Name(), margin: defaultWindowMargin, rules: rules}
+	redactor := &windowedRedactor{scanner: s.Name(), margin: defaultWindowMargin, rules: rules}
+	if !s.cfg.DetectEmail && !s.cfg.DetectPhone {
+		return redactor
+	}
+	flagger := &windowedFlagger{scanner: s.Name(), margin: defaultWindowMargin, match: func(buf []byte) (bool, string) {
+		if s.cfg.DetectEmail && emailPattern.Match(buf) {
+			return true, "email"
+		}
+		if s.cfg.DetectPhone && phonePattern.Match(buf) {
+			return true, "phone"
+		}
+		return false, ""
+	}}
+	return &chainWindow{windows: []ResponseWindow{redactor, flagger}}
 }
