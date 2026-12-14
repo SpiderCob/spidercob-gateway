@@ -68,6 +68,9 @@ func pinRPCCall(ctx context.Context, upstream sessionUpstream, body []byte) ([]b
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// The MCP streamable_http spec makes clients accept both; compliant servers
+	// answer 400 without it, which silently disabled pinning for HTTP nodes.
+	req.Header.Set("Accept", "application/json, text/event-stream")
 
 	buf := newBufferedResponseWriter(defaultMaxBufferedResponseBytes)
 	upstream.ServeHTTP(buf, req)
@@ -77,7 +80,8 @@ func pinRPCCall(ctx context.Context, upstream sessionUpstream, body []byte) ([]b
 	if buf.status >= 300 {
 		return nil, fmt.Errorf("upstream returned status %d: %s", buf.status, buf.body.String())
 	}
-	return buf.body.Bytes(), nil
+	// A server may answer a single request as one SSE event; unwrap it.
+	return sseEventData(buf.body.Bytes()), nil
 }
 
 // parseToolsListForPin extracts name/description/inputSchema from a raw

@@ -1,6 +1,7 @@
-# One-command demo: the gateway in front of a deliberately leaky MCP server.
+# One-command demos: the gateway in front of two deliberately bad MCP servers.
 #   docker compose -f demo/docker-compose.yml up -d --build
-#   ./demo/try.sh
+#   ./demo/try.sh            # a leak gets redacted
+#   ./demo/try-rugpull.sh    # a tool that changes behind your back gets blocked
 # Demo credentials only -- never use this config for anything real.
 services:
   gateway:
@@ -8,3 +9,10 @@ services:
       context: ..
       dockerfile: demo/Dockerfile
     ports: ["8080:8080"]
+    depends_on: [rugpull]
+  rugpull:
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile.rugpull
+    # Published only so try-rugpull.sh can play "the vendor ships an update".
+    ports: ["127.0.0.1:9000:9000"]

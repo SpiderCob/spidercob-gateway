@@ -1,0 +1,9 @@
+# The demo's rug-pull MCP server (see demo/rugpullserver). Build context is the repo root.
+FROM golang:1.25-alpine AS build
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /rugpullserver ./demo/rugpullserver
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=build /rugpullserver /rugpullserver
+ENTRYPOINT ["/rugpullserver"]
