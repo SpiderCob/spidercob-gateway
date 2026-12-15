@@ -180,3 +180,66 @@ func TestDefaultChain_PIIDetectionOffByDefaultForEmailAndPhone(t *testing.T) {
 		}
 	}
 }
+
+// streamVerdicts feeds chunks through the scanner's streaming window the way
+// the proxy does, and returns everything released plus every verdict.
+func streamVerdicts(t *testing.T, s *PIIScanner, chunks ...string) (string, []Verdict) {
+	t.Helper()
+	w := s.NewResponseWindow()
+	var out []byte
+	var verdicts []Verdict
+	for _, c := range chunks {
+		o, v := w.Feed([]byte(c))
+		out = append(out, o...)
+		verdicts = append(verdicts, v...)
+	}
+	o, v := w.Flush()
+	return string(append(out, o...)), append(verdicts, v...)
+}
+
+func hasFlag(vs []Verdict, detail string) bool {
+	for _, v := range vs {
+		if v.Action == Flag && v.Detail == detail {
+			return true
+		}
+	}
+	return false
+}
+
+// Finding #6: email/phone flagged on the streaming path, even when the value
+// straddles a chunk boundary, same as on the buffered path.
+func TestPIIWindow_EmailAndPhoneSplitAcrossChunks(t *testing.T) {
+	pad := strings.Repeat("x ", 400)
+	s := NewPIIScanner(PIIConfig{DetectEmail: true, DetectPhone: true})
+
+	out, vs := streamVerdicts(t, s, pad+"contact jane.do", "e@example.com now "+pad)
+	if !hasFlag(vs, "email") {
+		t.Fatalf("split email not flagged; verdicts = %v", vs)
+	}
+	if !strings.Contains(out, "jane.doe@example.com") {
+		t.Fatalf("flag-only must not rewrite the value; out lost it")
+	}
+
+	_, vs = streamVerdicts(t, s, pad+"call (415) 555-", "0132 today "+pad)
+	if !hasFlag(vs, "phone") {
+		t.Fatalf("split phone not flagged; verdicts = %v", vs)
+	}
+}
+
+func TestPIIWindow_EmailPhoneOffByDefault(t *testing.T) {
+	_, vs := streamVerdicts(t, NewPIIScanner(PIIConfig{}), "jane.doe@example.com and 415-555-0132")
+	if len(vs) != 0 {
+		t.Fatalf("email/phone detection is opt-in; got verdicts %v", vs)
+	}
+}
+
+func TestPIIWindow_StillRedactsCardWhenFlaggingEnabled(t *testing.T) {
+	s := NewPIIScanner(PIIConfig{DetectEmail: true})
+	out, vs := streamVerdicts(t, s, "card 4111 1111 ", "1111 1111 mail a@b.io")
+	if strings.Contains(out, "4111") || !strings.Contains(out, "[REDACTED:credit-card]") {
+		t.Fatalf("card not redacted: %q", out)
+	}
+	if !hasFlag(vs, "email") {
+		t.Fatalf("email not flagged alongside redaction; verdicts = %v", vs)
+	}
+}
