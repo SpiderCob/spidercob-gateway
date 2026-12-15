@@ -3,7 +3,7 @@ package policy
 import (
 	"context"
 	"errors"
-	"strings"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"time"
 
 	"github.com/sumeetgp/spidercob-gateway/internal/store"
@@ -33,11 +33,17 @@ func NewEvaluator(s store.Store) *Evaluator {
 // both resolve to "no groups" -- which evaluate() already turns into
 // default-deny, so this doesn't need its own separate error path to stay
 // fail-static.
-func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]int64, error) {
-	switch {
-	case strings.HasPrefix(principal, "user:"):
-		username := strings.TrimPrefix(principal, "user:")
-		u, err := e.store.GetUserByUsername(ctx, username)
+func (e *Evaluator) principalGroupIDs(ctx context.Context, subject string) ([]int64, error) {
+	p, ok := principal.Parse(subject)
+	if !ok {
+		// An unrecognized or malformed subject resolves to "no groups",
+		// the same as a lookup miss: evaluate() already turns that into
+		// default-deny, so it stays fail-static without a noisy error path.
+		return nil, nil
+	}
+	switch p.Kind {
+	case principal.KindUser:
+		u, err := e.store.GetUserByUsername(ctx, p.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
@@ -49,9 +55,8 @@ func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]
 			return nil, err
 		}
 		return groupIDs(groups), nil
-	case strings.HasPrefix(principal, "agent:"):
-		clientID := strings.TrimPrefix(principal, "agent:")
-		a, err := e.store.GetAgentByClientID(ctx, clientID)
+	case principal.KindAgent:
+		a, err := e.store.GetAgentByClientID(ctx, p.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
@@ -64,10 +69,6 @@ func (e *Evaluator) principalGroupIDs(ctx context.Context, principal string) ([]
 		}
 		return groupIDs(groups), nil
 	default:
-		// Matches the lookup-miss case above: no separate error path,
-		// just "no groups" -- evaluate() already turns that into
-		// default-deny, so an unrecognized shape stays fail-static
-		// without generating its own noisy error handling.
 		return nil, nil
 	}
 }

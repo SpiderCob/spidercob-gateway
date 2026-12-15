@@ -2,8 +2,8 @@ package proxy
 
 import (
 	"context"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/sumeetgp/spidercob-gateway/internal/audit"
@@ -172,14 +172,7 @@ func (g *Gateway) enqueueAudit(claims AuthClaims, action, resource string) {
 // an admin-API/spider-snoop concept AuthClaims doesn't carry, unlike an
 // admin action's audit record.
 func actorFieldsFromClaims(claims AuthClaims) (nhiSubject, humanUsername string) {
-	switch {
-	case strings.HasPrefix(claims.Subject, "agent:"):
-		return claims.Subject, ""
-	case strings.HasPrefix(claims.Subject, "user:"):
-		return "", strings.TrimPrefix(claims.Subject, "user:")
-	default:
-		return "", ""
-	}
+	return principal.ActorFields(claims.Subject)
 }
 
 // auditResource formats audit.Record's Resource field for an MCP

@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"net/http"
 	"strings"
 	"sync"
@@ -315,10 +316,11 @@ const subjectCheckTimeout = 2 * time.Second
 // error fails closed too (ErrSubjectCheckFailed) rather than letting the
 // token through unchecked. Non-agent subjects (users) are unaffected.
 func (a *AuthServer) checkSubjectLive(subject string) error {
-	clientID, ok := strings.CutPrefix(subject, "agent:")
-	if !ok {
+	p, ok := principal.Parse(subject)
+	if !ok || p.Kind != principal.KindAgent {
 		return nil
 	}
+	clientID := p.ID
 	ctx, cancel := context.WithTimeout(context.Background(), subjectCheckTimeout)
 	defer cancel()
 	agent, err := a.store.GetAgentByClientID(ctx, clientID)
@@ -489,7 +491,7 @@ func (a *AuthServer) handleClientCredentials(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	signed, claims, err := a.mintAccessToken("agent:"+clientID, "", node, a.nhiTTL)
+	signed, claims, err := a.mintAccessToken(principal.Agent(clientID).String(), "", node, a.nhiTTL)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
@@ -509,7 +511,7 @@ func (a *AuthServer) handleAdminClientCredentials(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	signed, claims, err := a.mintAdminAccessToken("agent:" + clientID)
+	signed, claims, err := a.mintAdminAccessToken(principal.Agent(clientID).String())
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
@@ -580,7 +582,7 @@ func (a *AuthServer) handleJWTBearer(w http.ResponseWriter, r *http.Request, nod
 		return
 	}
 
-	signed, accessClaims, err := a.mintAccessToken("user:"+user.Username, claims.Act, node, a.humanTTL)
+	signed, accessClaims, err := a.mintAccessToken(principal.User(user.Username).String(), claims.Act, node, a.humanTTL)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
@@ -595,7 +597,7 @@ func (a *AuthServer) handleLogin(w http.ResponseWriter, r *http.Request, node st
 		writeTokenError(w, http.StatusUnauthorized, "invalid_grant", "invalid username or password")
 		return
 	}
-	signed, claims, err := a.mintAccessToken("user:"+user.Username, "", node, a.humanTTL)
+	signed, claims, err := a.mintAccessToken(principal.User(user.Username).String(), "", node, a.humanTTL)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return
@@ -641,7 +643,7 @@ func (a *AuthServer) handleSession(w http.ResponseWriter, r *http.Request, node 
 		writeTokenError(w, http.StatusUnauthorized, "invalid_grant", "session's user no longer exists")
 		return
 	}
-	signed, accessClaims, err := a.mintAccessToken("user:"+user.Username, "", node, a.humanTTL)
+	signed, accessClaims, err := a.mintAccessToken(principal.User(user.Username).String(), "", node, a.humanTTL)
 	if err != nil {
 		writeTokenError(w, http.StatusInternalServerError, "server_error", "failed to mint token")
 		return

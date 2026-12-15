@@ -13,9 +13,9 @@ package adminmcp
 import (
 	"context"
 	"fmt"
+	"github.com/sumeetgp/spidercob-gateway/internal/principal"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -105,14 +105,7 @@ func actorFromContext(ctx context.Context) (nhiSubject, humanUsername string) {
 	if !ok {
 		return "", ""
 	}
-	switch {
-	case strings.HasPrefix(claims.Subject, "agent:"):
-		return claims.Subject, ""
-	case strings.HasPrefix(claims.Subject, "user:"):
-		return "", strings.TrimPrefix(claims.Subject, "user:")
-	default:
-		return "", ""
-	}
+	return principal.ActorFields(claims.Subject)
 }
 
 // auditAction writes one more, tool-specific audit_log row on top of the
