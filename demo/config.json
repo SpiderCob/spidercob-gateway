@@ -1,0 +1,43 @@
+{
+  "listen": ":8080",
+  "issuer": "http://localhost:8080",
+  "store_db_path": "/tmp/spidercob-demo.db",
+  "seed_agents": [
+    {
+      "client_id": "demo-agent",
+      "client_secret": "demo-secret-not-for-production",
+      "name": "demo agent",
+      "groups": [
+        "demo"
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "group": "demo",
+      "node": "leaky",
+      "rule_type": "allow"
+    },
+    {
+      "group": "demo",
+      "node": "weather",
+      "rule_type": "allow"
+    }
+  ],
+  "nodes": [
+    {
+      "name": "leaky",
+      "transport": "stdio",
+      "command": "/leakyserver"
+    },
+    {
+      "name": "weather",
+      "transport": "streamable_http",
+      "upstream_url": "http://rugpull:9000/",
+      "pin_refresh_interval_seconds": 1
+    }
+  ],
+  "local_admin_group": "admin",
+  "seed_users_csv_path": "/users.csv",
+  "pin_check_interval_seconds": 1
+}

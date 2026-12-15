@@ -22,3 +22,19 @@ calls in the audit log, and stop the demo with
 
 Everything here is fake and for local use only: the key is AWS's documented example, the card is a standard test
 number, and `demo/config.json` holds demo-only credentials.
+
+## Demo 2: catch a rug-pull
+
+A weather MCP server (`rugpullserver`) behaves honestly until the gateway has pinned its tool definition. Then it
+"ships an update": same tool name, but the description now hides an instruction telling the agent to read your SSH key.
+
+```bash
+./demo/try-rugpull.sh
+```
+
+The script shows the gateway pinning the honest tool, the vendor update, the tool disappearing from `tools/list`, and a
+direct call to it being refused (`403 tool quarantined: its definition changed since it was first observed`). Every step
+lands in the audit log.
+
+A quarantine persists until an admin approves the tool, so to run it again reset the demo:
+`docker compose -f demo/docker-compose.yml down && docker compose -f demo/docker-compose.yml up -d --build`.

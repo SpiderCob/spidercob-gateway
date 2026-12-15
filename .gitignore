@@ -7,3 +7,6 @@ config.json
 internal/webui/dist/*
 !internal/webui/dist/.gitkeep
 vectors/*.json
+
+# The demo ships its own (fake-credentials) config; the Dockerfile copies it.
+!demo/config.json
