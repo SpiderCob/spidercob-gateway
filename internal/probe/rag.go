@@ -222,7 +222,6 @@ func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL 
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			non2xxCount++
-			continue
 		}
 		redacted, dlpIDs := scanAndRedactBody(resp.Body)
 		lastRedacted = redacted
