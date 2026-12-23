@@ -181,3 +181,53 @@ func TestUpsertConfigNode_ConflictWhenExistingIsAdminSourced(t *testing.T) {
 		t.Fatalf("admin-owned node was modified: %+v", got)
 	}
 }
+
+func TestPruneConfigNodes(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, name := range []string{"keep", "remove"} {
+		if _, err := s.UpsertConfigNode(ctx, Node{Name: name, Transport: "stdio", Command: strPtr("echo")}); err != nil {
+			t.Fatalf("UpsertConfigNode(%q): %v", name, err)
+		}
+	}
+	if _, err := s.CreateNode(ctx, Node{Name: "admin", Transport: "stdio", Command: strPtr("echo"), Source: NodeSourceAdmin}); err != nil {
+		t.Fatalf("CreateNode: %v", err)
+	}
+	if _, err := s.CreateToolPin(ctx, "remove", "echo", "hash", ""); err != nil {
+		t.Fatalf("CreateToolPin: %v", err)
+	}
+
+	if err := s.PruneConfigNodes(ctx, []string{"keep"}); err != nil {
+		t.Fatalf("PruneConfigNodes: %v", err)
+	}
+	nodes, err := s.ListNodes(ctx)
+	if err != nil {
+		t.Fatalf("ListNodes: %v", err)
+	}
+	if len(nodes) != 2 || nodes[0].Name != "admin" || nodes[1].Name != "keep" {
+		t.Fatalf("remaining nodes = %+v, want admin and keep", nodes)
+	}
+	if _, err := s.GetToolPin(ctx, "remove", "echo"); err != nil {
+		t.Fatalf("GetToolPin for removed node: %v", err)
+	}
+
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.PruneConfigNodes(canceledCtx, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PruneConfigNodes with canceled context = %v, want context.Canceled", err)
+	}
+	if _, err := s.GetNodeByName(ctx, "keep"); err != nil {
+		t.Fatalf("GetNodeByName after canceled prune: %v", err)
+	}
+
+	if err := s.PruneConfigNodes(ctx, nil); err != nil {
+		t.Fatalf("PruneConfigNodes with no config nodes: %v", err)
+	}
+	nodes, err = s.ListNodes(ctx)
+	if err != nil {
+		t.Fatalf("ListNodes after empty config: %v", err)
+	}
+	if len(nodes) != 1 || nodes[0].Name != "admin" {
+		t.Fatalf("remaining nodes after empty config = %+v, want only admin", nodes)
+	}
+}

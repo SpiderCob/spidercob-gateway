@@ -788,6 +788,18 @@ func (s *SQLiteStore) UpsertConfigNode(ctx context.Context, n Node) (Node, error
 	return s.GetNodeByName(ctx, n.Name)
 }
 
+// PruneConfigNodes deletes config-sourced rows not in the current config.
+func (s *SQLiteStore) PruneConfigNodes(ctx context.Context, names []string) error {
+	namesJSON, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM mcp_nodes
+		WHERE source = ? AND name NOT IN (SELECT value FROM json_each(?) WHERE value IS NOT NULL)`,
+		NodeSourceConfig, string(namesJSON))
+	return err
+}
+
 func (s *SQLiteStore) ListNodes(ctx context.Context) ([]Node, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, transport, upstream_url, command, args, pin_refresh_interval_seconds, source, created_at
