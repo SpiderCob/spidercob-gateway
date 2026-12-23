@@ -1,4 +1,4 @@
-.PHONY: build web test e2e e2e-idjag e2e-pin e2e-schema e2e-adminapi e2e-nodes e2e-adminui-session e2e-adminui-nodes e2e-seed-users e2e-audit e2e-mcp-audit e2e-docker e2e-standalone-admin e2e-release e2e-connect ci ci-interop ci-docker run docker
+.PHONY: build web test e2e e2e-ui e2e-idjag e2e-pin e2e-schema e2e-adminapi e2e-nodes e2e-adminui-session e2e-adminui-nodes e2e-seed-users e2e-audit e2e-mcp-audit e2e-docker e2e-standalone-admin e2e-release e2e-connect ci ci-interop ci-docker run docker
 
 # web builds the admin UI's static assets into internal/webui/dist
 # (issue #17) -- required before `go build`/`go vet`/`go test ./...`
@@ -19,6 +19,9 @@ test:
 
 e2e:
 	./automation/run-e2e.sh
+
+e2e-ui: ## Playwright Admin UI tests (setup in web/README.md)
+	cd web && npm run test:e2e
 
 e2e-idjag:
 	./automation/run-e2e-idjag.sh
