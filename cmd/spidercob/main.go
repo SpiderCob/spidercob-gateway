@@ -258,6 +258,10 @@ func main() {
 		runConnect(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "probe" {
+		runProbe(os.Args[2:])
+		return
+	}
 
 	cfgPath := flag.String("config", "config.json", "path to gateway config file")
 	showVersion := flag.Bool("version", false, "print version information and exit")
