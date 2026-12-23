@@ -62,7 +62,7 @@ func (n *Node) Alive() bool { return !n.dead.Load() }
 func (n *Node) Close() error { return n.session.Close() }
 
 type rpcRequest struct {
-	ID     any             `json:"id"`
+	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
 }
@@ -73,6 +73,12 @@ func (n *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, nil, -32700, "parse error")
+		return
+	}
+
+	if req.Method == "notifications/initialized" && req.ID == nil {
+		// Node creation already completed the upstream handshake.
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 

@@ -7,7 +7,7 @@
 # the compiled binary actually start, parse its config, bind its port, and
 # serve real HTTP the way the harness assumes.
 #
-# Exercises: initialize (session header + cookie minted), tools/call
+# Exercises: initialize (session header + cookie minted), notifications/initialized, tools/call
 # (echo works, and a real secret gets redacted -- the full DLP pipeline
 # through the real binary), DELETE (real teardown), and reuse-after-delete
 # (rejected, not silently re-created).
@@ -133,6 +133,15 @@ init_body=$(curl -sS -D "$init_headers" -X POST "${base}/mcp/echo/" \
 session_id=$(grep -i '^Mcp-Session-Id:' "$init_headers" | sed -E 's/^[Mm]cp-[Ss]ession-[Ii]d: *//' | tr -d '\r\n')
 check "session id minted" "$([[ -n "$session_id" ]] && echo yes || echo no)" "yes"
 check "mirrored cookie set" "$(grep -qi '^Set-Cookie: spidercob_session=' "$init_headers" && echo yes || echo no)" "yes"
+
+echo "==> notifications/initialized"
+notification_result=$(curl -sS -o "$work_dir/notification_body.txt" -w 'HTTP %{http_code}, %{size_download} bytes' \
+	-X POST "${base}/mcp/echo/" \
+	-H "Authorization: Bearer ${access_token}" \
+	-H "Mcp-Session-Id: ${session_id}" \
+	-H 'Content-Type: application/json' \
+	-d '{"jsonrpc":"2.0","method":"notifications/initialized"}')
+check "initialized notification returned $notification_result" "$notification_result" "HTTP 202, 0 bytes"
 
 echo "==> tools/call: echo"
 echo_body=$(curl -sS -X POST "${base}/mcp/echo/" \
