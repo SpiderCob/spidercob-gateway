@@ -49,6 +49,7 @@ type mcpSession struct {
 
 	mu         sync.Mutex
 	lastActive time.Time
+	inFlight   int
 	// ending is set the moment end() begins tearing this session down --
 	// including a failed attempt -- so get() stops handing it out even
 	// before teardown actually finishes. A request bearing this session ID
@@ -65,16 +66,32 @@ type mcpSession struct {
 	teardownDone bool
 }
 
-func (s *mcpSession) touch() {
-	s.mu.Lock()
-	s.lastActive = time.Now()
-	s.mu.Unlock()
-}
-
-func (s *mcpSession) idleSince() time.Time {
+func (s *mcpSession) touch() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lastActive
+	if s.ending {
+		return false
+	}
+	s.lastActive = time.Now()
+	return true
+}
+
+func (s *mcpSession) acquire() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ending {
+		return false
+	}
+	s.inFlight++
+	s.lastActive = time.Now()
+	return true
+}
+
+func (s *mcpSession) release() {
+	s.mu.Lock()
+	s.inFlight--
+	s.lastActive = time.Now()
+	s.mu.Unlock()
 }
 
 // sessionManager owns every live session's client-facing-ID -> upstream
@@ -230,8 +247,8 @@ func (m *sessionManager) end(ctx context.Context, id string) error {
 	return nil
 }
 
-// reapIdle tears down every session whose idle timeout has elapsed. Meant
-// to be called periodically by the gateway.
+// reapIdle tears down sessions with no active requests whose idle
+// timeout has elapsed. Meant to be called periodically by the gateway.
 //
 // Selection *and* removal from the map happen together in one locked pass
 // so an already-expired session's removal can never be delayed behind a
@@ -244,18 +261,17 @@ func (m *sessionManager) reapIdle(ctx context.Context) {
 	m.mu.Lock()
 	var expired []*mcpSession
 	for id, s := range m.sessions {
-		if now.Sub(s.idleSince()) >= m.idleTimeout {
+		s.mu.Lock()
+		if s.inFlight == 0 && now.Sub(s.lastActive) >= m.idleTimeout {
+			s.ending = true
 			delete(m.sessions, id)
 			expired = append(expired, s)
 		}
+		s.mu.Unlock()
 	}
 	m.mu.Unlock()
 
 	for _, s := range expired {
-		s.mu.Lock()
-		s.ending = true
-		s.mu.Unlock()
-
 		s.teardownMu.Lock()
 		if !s.teardownDone {
 			if err := s.upstream.teardown(ctx); err != nil && s.upstream.alive() {
