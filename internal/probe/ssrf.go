@@ -79,6 +79,9 @@ func ValidateAndResolveTarget(ctx context.Context, rawURL string, allowPrivateIP
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported target URL scheme %q: only http and https are allowed", u.Scheme)
 	}
+	if u.User != nil {
+		return nil, fmt.Errorf("target URL must not contain embedded userinfo/passwords; supply tokens via %s / %s env vars", EnvProbeTokenA, EnvProbeTokenB)
+	}
 	host := u.Hostname()
 	if host == "" {
 		return nil, fmt.Errorf("target URL %q is missing a host", rawURL)

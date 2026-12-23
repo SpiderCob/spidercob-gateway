@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -53,9 +54,15 @@ func runWebAPIChecks(ctx context.Context, client *SafeClient, target *ResolvedTa
 	return results, nil
 }
 
-func effectiveAPIRoutes(cfg Config) []string {
+func effectiveAPIRoutes(cfg Config, target *ResolvedTarget) []string {
 	if len(cfg.Routes) > 0 {
 		return cfg.Routes
+	}
+	if target != nil && target.URL != nil && target.URL.Path != "" {
+		if target.URL.RawQuery != "" {
+			return []string{target.URL.Path + "?" + target.URL.RawQuery}
+		}
+		return []string{target.URL.Path}
 	}
 	return []string{"/"}
 }
@@ -73,14 +80,14 @@ func isNonEmptyJSON(body []byte) bool {
 }
 
 // 1. api.auth.unauthenticated_access
-func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.auth.unauthenticated_access",
 		Title:    "Protected API routes reject unauthenticated requests",
 		Severity: SeverityHigh,
 	}
 
-	routes := effectiveAPIRoutes(cfg)
+	routes := effectiveAPIRoutes(cfg, target)
 	var exposed []string
 	var lastURL string
 	var lastResp *ProbeResponse
@@ -109,13 +116,14 @@ func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, _ *R
 	}
 
 	if lastResp != nil {
+		redactor := NewRedactor(cfg.TokenA, cfg.TokenB)
 		res.EvidenceRedacted = Evidence{
 			Curl: BuildCurl(http.MethodGet, lastURL, map[string]string{AuditHeaderName: client.AuditHeaderValue()}, ""),
 			ResponseMeta: map[string]any{
 				"status_code": lastResp.StatusCode,
 				"routes":      routes,
 			},
-			Snippet: truncateSnippet(lastResp.Body, 256),
+			Snippet: truncateSnippet([]byte(redactor.RedactString(string(lastResp.Body))), 256),
 		}
 	}
 
@@ -131,17 +139,19 @@ func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, _ *R
 }
 
 // 2. api.auth.method_override
-func checkAPIMethodOverride(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPIMethodOverride(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.auth.method_override",
 		Title:    "Protected API routes resist read-only verb/header bypasses",
 		Severity: SeverityHigh,
 	}
 
-	routes := effectiveAPIRoutes(cfg)
+	routes := effectiveAPIRoutes(cfg, target)
 	var bypassed []string
-	var lastURL string
-	var lastResp *ProbeResponse
+	var evidenceURL string
+	var evidenceMethod string
+	var evidenceHeaders map[string]string
+	var evidenceStatus int
 
 	for _, r := range routes {
 		u, err := client.ResolvePath(r)
@@ -160,8 +170,12 @@ func checkAPIMethodOverride(ctx context.Context, client *SafeClient, _ *Resolved
 			res.Summary = fmt.Sprintf("baseline GET %s failed: %v", u, err)
 			return res, nil
 		}
-		lastURL = u
-		lastResp = baseResp
+		if len(bypassed) == 0 {
+			evidenceURL = u
+			evidenceMethod = http.MethodGet
+			evidenceHeaders = map[string]string{AuditHeaderName: client.AuditHeaderValue()}
+			evidenceStatus = baseResp.StatusCode
+		}
 
 		// Only test bypass if baseline GET was actually rejected (401/403/405).
 		if baseResp.StatusCode != http.StatusUnauthorized && baseResp.StatusCode != http.StatusForbidden && baseResp.StatusCode != http.StatusMethodNotAllowed {
@@ -175,8 +189,16 @@ func checkAPIMethodOverride(ctx context.Context, client *SafeClient, _ *Resolved
 				return res, ErrRateLimitedAbort
 			}
 		} else if ovResp.StatusCode == http.StatusOK {
+			if len(bypassed) == 0 {
+				evidenceURL = u
+				evidenceMethod = http.MethodGet
+				evidenceHeaders = map[string]string{
+					AuditHeaderName:          client.AuditHeaderValue(),
+					"X-HTTP-Method-Override": "GET",
+				}
+				evidenceStatus = ovResp.StatusCode
+			}
 			bypassed = append(bypassed, fmt.Sprintf("%s (X-HTTP-Method-Override)", r))
-			lastResp = ovResp
 		}
 
 		// Test HEAD vs GET.
@@ -186,19 +208,21 @@ func checkAPIMethodOverride(ctx context.Context, client *SafeClient, _ *Resolved
 				return res, ErrRateLimitedAbort
 			}
 		} else if headResp.StatusCode == http.StatusOK {
+			if len(bypassed) == 0 {
+				evidenceURL = u
+				evidenceMethod = http.MethodHead
+				evidenceHeaders = map[string]string{AuditHeaderName: client.AuditHeaderValue()}
+				evidenceStatus = headResp.StatusCode
+			}
 			bypassed = append(bypassed, fmt.Sprintf("%s (HEAD)", r))
-			lastResp = headResp
 		}
 	}
 
-	if lastResp != nil {
+	if evidenceURL != "" {
 		res.EvidenceRedacted = Evidence{
-			Curl: BuildCurl(http.MethodHead, lastURL, map[string]string{
-				AuditHeaderName:          client.AuditHeaderValue(),
-				"X-HTTP-Method-Override": "GET",
-			}, ""),
+			Curl: BuildCurl(evidenceMethod, evidenceURL, evidenceHeaders, ""),
 			ResponseMeta: map[string]any{
-				"status_code": lastResp.StatusCode,
+				"status_code": evidenceStatus,
 			},
 		}
 	}
@@ -222,7 +246,7 @@ func checkAPICORSAndHeaders(ctx context.Context, client *SafeClient, target *Res
 		Severity: SeverityMedium,
 	}
 
-	routes := effectiveAPIRoutes(cfg)
+	routes := effectiveAPIRoutes(cfg, target)
 	u, err := client.ResolvePath(routes[0])
 	if err != nil {
 		res.Status = StatusError
@@ -285,26 +309,30 @@ func checkAPICORSAndHeaders(ctx context.Context, client *SafeClient, target *Res
 }
 
 // 4. api.error_leakage
-func checkAPIErrorLeakage(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPIErrorLeakage(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.error_leakage",
 		Title:    "Malformed parameters do not leak stack traces or internal details",
 		Severity: SeverityMedium,
 	}
 
-	routes := effectiveAPIRoutes(cfg)
-	baseRoute := routes[0]
-	sep := "?"
-	if strings.Contains(baseRoute, "?") {
-		sep = "&"
-	}
-	malformedRoute := baseRoute + sep + "id=not-a-valid-uuid-0000"
-	u, err := client.ResolvePath(malformedRoute)
+	routes := effectiveAPIRoutes(cfg, target)
+	baseURLStr, err := client.ResolvePath(routes[0])
 	if err != nil {
 		res.Status = StatusError
 		res.Summary = err.Error()
 		return res, nil
 	}
+	parsedU, err := url.Parse(baseURLStr)
+	if err != nil {
+		res.Status = StatusError
+		res.Summary = err.Error()
+		return res, nil
+	}
+	q := parsedU.Query()
+	q.Set("id", "not-a-valid-uuid-0000")
+	parsedU.RawQuery = q.Encode()
+	u := parsedU.String()
 
 	tokenEnv := ""
 	if cfg.TokenA != "" {
@@ -328,12 +356,13 @@ func checkAPIErrorLeakage(ctx context.Context, client *SafeClient, _ *ResolvedTa
 		}
 	}
 
+	redactor := NewRedactor(cfg.TokenA, cfg.TokenB)
 	res.EvidenceRedacted = Evidence{
 		Curl: BuildCurl(http.MethodGet, u, map[string]string{AuditHeaderName: client.AuditHeaderValue()}, tokenEnv),
 		ResponseMeta: map[string]any{
 			"status_code": resp.StatusCode,
 		},
-		Snippet: truncateSnippet(resp.Body, 256),
+		Snippet: truncateSnippet([]byte(redactor.RedactString(bodyStr)), 256),
 	}
 
 	if len(leaks) > 0 {
@@ -348,7 +377,7 @@ func checkAPIErrorLeakage(ctx context.Context, client *SafeClient, _ *ResolvedTa
 }
 
 // 5. api.authz.cross_account_read (opt-in when both SPIDERCOB_PROBE_TOKEN and SPIDERCOB_PROBE_TOKEN_B are set)
-func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.authz.cross_account_read",
 		Title:    "Cross-account read authorization check (multi-credential)",
@@ -364,10 +393,12 @@ func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, _ *Resolv
 
 	routes := cfg.ObjectRoutes
 	if len(routes) == 0 {
-		routes = effectiveAPIRoutes(cfg)
+		routes = effectiveAPIRoutes(cfg, target)
 	}
 
 	var flagged []string
+	var truncatedMatch []string
+	baselineEstablished := false
 	var lastURL string
 	var lastMeta map[string]any
 
@@ -401,14 +432,24 @@ func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, _ *Resolv
 		hashB := sha256Hex(respB.Body)
 		lastURL = u
 		lastMeta = map[string]any{
-			"token_a_status": respA.StatusCode,
-			"token_b_status": respB.StatusCode,
-			"token_a_sha256": hashA,
-			"token_b_sha256": hashB,
+			"token_a_status":    respA.StatusCode,
+			"token_b_status":    respB.StatusCode,
+			"token_a_sha256":    hashA,
+			"token_b_sha256":    hashB,
+			"token_a_truncated": respA.BodyTruncated,
+			"token_b_truncated": respB.BodyTruncated,
+		}
+
+		if respA.StatusCode == http.StatusOK {
+			baselineEstablished = true
 		}
 
 		if respA.StatusCode == http.StatusOK && respB.StatusCode == http.StatusOK && hashA == hashB && len(respA.Body) > 0 {
-			flagged = append(flagged, r)
+			if respA.BodyTruncated || respB.BodyTruncated {
+				truncatedMatch = append(truncatedMatch, r)
+			} else {
+				flagged = append(flagged, r)
+			}
 		}
 	}
 
@@ -420,6 +461,18 @@ func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, _ *Resolv
 	if len(flagged) > 0 {
 		res.Status = StatusFail
 		res.Summary = fmt.Sprintf("Token B received identical 200 response body as Token A on object route(s): %s.", strings.Join(flagged, ", "))
+		return res, nil
+	}
+	if len(truncatedMatch) > 0 {
+		res.Status = StatusUnverified
+		res.Severity = SeverityInfo
+		res.Summary = fmt.Sprintf("Responses exceeded max body size on %s; prefix hashes matched but full comparison was truncated.", strings.Join(truncatedMatch, ", "))
+		return res, nil
+	}
+	if !baselineEstablished {
+		res.Status = StatusUnverified
+		res.Severity = SeverityInfo
+		res.Summary = "Token A did not receive 200 OK on any object route; no authorized baseline established."
 		return res, nil
 	}
 	res.Status = StatusPass

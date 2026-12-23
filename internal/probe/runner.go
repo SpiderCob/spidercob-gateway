@@ -121,7 +121,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	report.Results = results
 	if errors.Is(err, ErrRateLimitedAbort) {
 		report.Status = RunStatusAbortedRateLimited
-	} else if err != nil {
+	} else if err != nil || runCtx.Err() != nil {
 		report.Status = RunStatusFailed
 	}
 

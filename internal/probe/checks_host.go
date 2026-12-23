@@ -343,17 +343,25 @@ func runCORSMisconfigCheck(ctx context.Context, client *SafeClient, urlStr, chec
 
 	acao := strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Origin"))
 	acac := strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Credentials"))
-	// If OPTIONS didn't return ACAO, also try a benign GET with Origin.
-	if acao == "" {
+	unsafe := (strings.EqualFold(acao, SyntheticOrigin) || acao == "*") && strings.EqualFold(acac, "true")
+
+	// Always also check a benign GET with Origin unless OPTIONS already failed,
+	// so a safe preflight response cannot mask an unsafe GET CORS policy.
+	if !unsafe {
 		getResp, getErr := client.Do(ctx, http.MethodGet, urlStr, map[string]string{"Origin": SyntheticOrigin}, "")
 		if getErr != nil {
 			if errors.Is(getErr, ErrRateLimitedAbort) {
 				return res, ErrRateLimitedAbort
 			}
 		} else {
-			resp = getResp
-			acao = strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Origin"))
-			acac = strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Credentials"))
+			getACAO := strings.TrimSpace(getResp.Header.Get("Access-Control-Allow-Origin"))
+			getACAC := strings.TrimSpace(getResp.Header.Get("Access-Control-Allow-Credentials"))
+			if (strings.EqualFold(getACAO, SyntheticOrigin) || getACAO == "*") && strings.EqualFold(getACAC, "true") {
+				resp = getResp
+				acao = getACAO
+				acac = getACAC
+				unsafe = true
+			}
 		}
 	}
 
@@ -370,7 +378,7 @@ func runCORSMisconfigCheck(ctx context.Context, client *SafeClient, urlStr, chec
 		},
 	}
 
-	if (strings.EqualFold(acao, SyntheticOrigin) || acao == "*") && strings.EqualFold(acac, "true") {
+	if unsafe {
 		res.Status = StatusFail
 		res.Summary = fmt.Sprintf("Arbitrary origin %q reflected/allowed (%q) with Access-Control-Allow-Credentials: true.", SyntheticOrigin, acao)
 		return res, nil

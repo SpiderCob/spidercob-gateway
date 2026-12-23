@@ -164,6 +164,9 @@ func (c *SafeClient) Do(ctx context.Context, method, rawURL string, extraHeaders
 		req.Header.Set(k, v)
 	}
 	if bearerToken != "" {
+		if parsed.Scheme != "https" && !c.target.IsLoopback {
+			return nil, fmt.Errorf("refusing to send bearer token over plaintext %s to non-loopback target %q", parsed.Scheme, parsed.Host)
+		}
 		req.Header.Set("Authorization", "Bearer "+bearerToken)
 	}
 
@@ -174,6 +177,16 @@ func (c *SafeClient) Do(ctx context.Context, method, rawURL string, extraHeaders
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+
+	if err := c.recordStatus(resp.StatusCode); err != nil {
+		return &ProbeResponse{
+			StatusCode: resp.StatusCode,
+			Header:     resp.Header.Clone(),
+			TLSState:   resp.TLS,
+			Duration:   dur,
+			FinalURL:   rawURL,
+		}, err
+	}
 
 	limit := c.maxBodyBytes
 	if limit <= 0 {
@@ -197,10 +210,6 @@ func (c *SafeClient) Do(ctx context.Context, method, rawURL string, extraHeaders
 		TLSState:      resp.TLS,
 		Duration:      dur,
 		FinalURL:      rawURL,
-	}
-
-	if err := c.recordStatus(resp.StatusCode); err != nil {
-		return out, err
 	}
 	return out, nil
 }
