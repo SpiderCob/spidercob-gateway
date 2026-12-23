@@ -110,6 +110,11 @@ rather than a cryptic "command not found."
 
 - **`run-e2e-nodes.sh`** — issue #15's node registration (Phase 4b), against the real compiled binary, including a real process restart; updated by issue #57 (hot-reload) since its original DoD moment — the node being **not yet reachable** before a restart — was exactly the behavior issue #57 exists to make false. Now: a node is registered via `POST /admin/nodes` against a gateway running with zero configured MCP nodes, confirmed listed immediately, confirmed **already reachable on that same still-running process** (a real per-node token mints, `/mcp/echo/` routes) — then the same binary is actually killed and relaunched against the same `store_db_path`, and the node is confirmed to still be reachable afterward: a real session, a real `tools/call`. Proves the node's registration genuinely *persists* across a real restart against the real process lifecycle, not that a restart is required — `run-e2e-hot-reload.sh` (issue #57) is the dedicated, thorough no-restart-needed proof. Not part of `make ci-interop` — no Docker needed, runs in `make ci`.
 
+- **`run-e2e-config-node-removal.sh`** — removes a node from `config.json`,
+  restarts the real gateway against the same SQLite database, and checks that
+  the removed node can no longer mint tokens or initialize MCP sessions while a
+  node created through the admin API still can. Runs in `make ci`.
+
 - **`run-e2e-adminui-session.sh`** — issue #17's admin UI session/cookie
   path (Phase 4c-1), against the real compiled binary and the same
   `fakespidersnoop` fixture issue #13's e2e uses: a browser-shaped caller

@@ -393,7 +393,7 @@ func main() {
 	slog.Info("policy config applied", "rules", len(newPolicies))
 
 	// Node bootstrap (issue #15): config.json stays authoritative for its
-	// own nodes -- each is upserted into the store on every startup
+	// own nodes -- each is upserted and deleted entries are pruned on startup
 	// (store.UpsertConfigNode refuses to clobber a same-named node an
 	// admin registered via the API instead). The FULL current set (config-
 	// and admin-sourced alike) then replaces cfg.Nodes for every
@@ -404,11 +404,17 @@ func main() {
 	// created via POST /admin/nodes while the gateway is already running
 	// is applied live via nodeRegistrarAdapter at the point it's
 	// registered, not through this loop.
+	configNodeNames := make([]string, 0, len(cfg.Nodes))
 	for _, n := range cfg.Nodes {
 		if _, err := db.UpsertConfigNode(context.Background(), configNodeToStoreNode(n)); err != nil {
 			slog.Error("failed to bootstrap config-defined node into the store", "node", n.Name, "err", err)
 			os.Exit(1)
 		}
+		configNodeNames = append(configNodeNames, n.Name)
+	}
+	if err := db.PruneConfigNodes(context.Background(), configNodeNames); err != nil {
+		slog.Error("failed to prune removed config-defined nodes from the store", "err", err)
+		os.Exit(1)
 	}
 	storedNodes, err := db.ListNodes(context.Background())
 	if err != nil {
