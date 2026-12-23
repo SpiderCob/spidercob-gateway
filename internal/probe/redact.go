@@ -103,6 +103,12 @@ func (r *Redactor) MarshalRedactedJSON(rep *Report) ([]byte, error) {
 
 // BuildCurl constructs a reproducible, redacted curl command for evidence.
 func BuildCurl(method, targetURL string, headers map[string]string, tokenEnvVar string) string {
+	return BuildCurlWithBody(method, targetURL, headers, "", tokenEnvVar)
+}
+
+// BuildCurlWithBody constructs a reproducible, redacted curl command with an
+// optional JSON request body for evidence.
+func BuildCurlWithBody(method, targetURL string, headers map[string]string, body string, tokenEnvVar string) string {
 	var parts []string
 	parts = append(parts, "curl", "-sS", "-i", "--max-redirs", "0", "-X", method)
 
@@ -119,6 +125,10 @@ func BuildCurl(method, targetURL string, headers map[string]string, tokenEnvVar 
 	}
 	if tokenEnvVar != "" {
 		parts = append(parts, "-H", fmt.Sprintf("\"Authorization: Bearer $%s\"", tokenEnvVar))
+	}
+	if body != "" {
+		escaped := strings.ReplaceAll(body, "'", `'\''`)
+		parts = append(parts, "-d", fmt.Sprintf("'%s'", escaped))
 	}
 	parts = append(parts, fmt.Sprintf("'%s'", targetURL))
 	return strings.Join(parts, " ")

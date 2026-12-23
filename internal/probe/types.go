@@ -23,6 +23,9 @@ const (
 	AuditHeaderName = "X-SpiderCob-Probe"
 	EnvProbeTokenA  = "SPIDERCOB_PROBE_TOKEN"
 	EnvProbeTokenB  = "SPIDERCOB_PROBE_TOKEN_B"
+	EnvPortalAPIKey = "SPIDERCOB_API_KEY"
+	EnvPortalToken  = "SPIDERCOB_PORTAL_TOKEN"
+	EnvPortalURL    = "SPIDERCOB_PORTAL_URL"
 	SyntheticOrigin = "https://spidercob-probe.invalid"
 )
 
@@ -32,8 +35,10 @@ var ErrRateLimitedAbort = errors.New("aborted due to consecutive rate-limit/unav
 type TargetType string
 
 const (
-	TargetTypeHost   TargetType = "host"
-	TargetTypeWebAPI TargetType = "web_api"
+	TargetTypeHost        TargetType = "host"
+	TargetTypeWebAPI      TargetType = "web_api"
+	TargetTypeMCPServer   TargetType = "mcp_server"
+	TargetTypeRAGEndpoint TargetType = "rag_endpoint"
 )
 
 type Environment string
@@ -88,6 +93,8 @@ type Config struct {
 	RunID              string
 	TokenA             string
 	TokenB             string
+	BaselineToolHash   string
+	Canary             string
 	InsecureSkipVerify bool
 }
 

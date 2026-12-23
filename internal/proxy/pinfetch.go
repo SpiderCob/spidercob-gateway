@@ -35,24 +35,34 @@ func (g *Gateway) FetchToolsForPin(ctx context.Context, node string) ([]pin.Tool
 	}
 	defer func() { _ = upstream.teardown(ctx) }()
 
-	if _, err := pinRPCCall(ctx, upstream, initializeRequestForPin()); err != nil {
+	if _, err := pinRPCCall(ctx, upstream, InitializeRequestForPin()); err != nil {
 		return nil, fmt.Errorf("proxy: initialize %s: %w", node, err)
 	}
 
-	respBody, err := pinRPCCall(ctx, upstream, toolsListRequestForPin())
+	respBody, err := pinRPCCall(ctx, upstream, ToolsListRequestForPin())
 	if err != nil {
 		return nil, fmt.Errorf("proxy: tools/list %s: %w", node, err)
 	}
 
-	return parseToolsListForPin(respBody)
+	return ParseToolsListForPin(respBody)
 }
 
-func initializeRequestForPin() []byte {
+// InitializeRequestForPin returns the read-only MCP initialize JSON-RPC request
+// payload used for metadata-only tool inspection.
+func InitializeRequestForPin() []byte {
 	return []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"spidercob-pin-refresh","version":"1"}}}`)
 }
 
-func toolsListRequestForPin() []byte {
+// ToolsListRequestForPin returns the read-only MCP tools/list JSON-RPC request
+// payload used for metadata-only tool inspection.
+func ToolsListRequestForPin() []byte {
 	return []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+}
+
+// UnwrapSSEEventData unwraps a single-event SSE response into its raw JSON
+// payload when an MCP streamable_http server responds with text/event-stream.
+func UnwrapSSEEventData(body []byte) []byte {
+	return sseEventData(body)
 }
 
 // pinRPCCall drives one JSON-RPC request through upstream via the same
@@ -84,11 +94,11 @@ func pinRPCCall(ctx context.Context, upstream sessionUpstream, body []byte) ([]b
 	return sseEventData(buf.body.Bytes()), nil
 }
 
-// parseToolsListForPin extracts name/description/inputSchema from a raw
+// ParseToolsListForPin extracts name/description/inputSchema from a raw
 // tools/list JSON-RPC response -- the same three fields
 // filterToolsListResponse already treats as a tool's identity for policy
 // purposes, just translated into pin.ToolDef instead of a plain name.
-func parseToolsListForPin(body []byte) ([]pin.ToolDef, error) {
+func ParseToolsListForPin(body []byte) ([]pin.ToolDef, error) {
 	var resp struct {
 		Result *struct {
 			Tools []struct {

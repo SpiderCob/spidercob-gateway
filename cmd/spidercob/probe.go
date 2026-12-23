@@ -12,12 +12,12 @@ import (
 )
 
 // runProbe implements the "spidercob probe" subcommand: safe, read-only,
-// non-destructive Host and Web API security posture checks with redacted
-// JSON report v1 output.
+// non-destructive Host, Web API, MCP, and RAG/LLM security posture checks
+// with redacted JSON report v1 output and optional Portal upload.
 func runProbe(args []string) {
 	fs := flag.NewFlagSet("probe", flag.ExitOnError)
 	target := fs.String("target", "", "target base URL to probe, e.g. https://example.com (required)")
-	targetType := fs.String("type", string(probe.TargetTypeHost), "target type: host or web_api")
+	targetType := fs.String("type", string(probe.TargetTypeHost), "target type: host, web_api, mcp_server, or rag_endpoint")
 	env := fs.String("env", string(probe.EnvProd), "target environment: prod (max 2 rps) or staging (max 10 rps)")
 	rateLimit := fs.Float64("rate-limit", probe.DefaultMaxRPS, "max requests per second (capped at 2 for prod, 10 for staging)")
 	concurrency := fs.Int("concurrency", probe.DefaultConcurrency, "request concurrency (default 1, sequential)")
@@ -29,6 +29,11 @@ func runProbe(args []string) {
 	runID := fs.String("run-id", "", "optional run ID for X-SpiderCob-Probe audit header (auto-generated if omitted)")
 	outPath := fs.String("out", "", "optional file path to write JSON report (defaults to stdout)")
 	insecureSkipVerify := fs.Bool("insecure-skip-verify", false, "skip TLS verification on HTTP checks (TLS certificate check still reports chain errors)")
+	baselineToolHash := fs.String("baseline-tool-hash", "", "approved canonical tool set SHA-256 hash for mcp_server schema drift check")
+	canary := fs.String("canary", "", "synthetic canary marker for rag_endpoint indirect-injection check")
+	upload := fs.Bool("upload", false, "authorize run and upload redacted report v1 to SpiderCob Portal")
+	portalURL := fs.String("portal-url", "", "SpiderCob Portal base URL for --upload (defaults to SPIDERCOB_PORTAL_URL)")
+	targetID := fs.String("target-id", "", "registered Portal target ID for --upload run authorization")
 
 	var routes multiFlag
 	fs.Var(&routes, "route", "allowlisted read-only relative route for web_api checks (repeatable)")
@@ -60,11 +65,45 @@ func runProbe(args []string) {
 		RunID:              *runID,
 		TokenA:             tokenA,
 		TokenB:             tokenB,
+		BaselineToolHash:   *baselineToolHash,
+		Canary:             *canary,
 		InsecureSkipVerify: *insecureSkipVerify,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	var portalClient *probe.PortalClient
+	var uploadToken string
+	if *upload {
+		pURL := *portalURL
+		if pURL == "" {
+			pURL = os.Getenv(probe.EnvPortalURL)
+		}
+		pToken := os.Getenv(probe.EnvPortalAPIKey)
+		if pToken == "" {
+			pToken = os.Getenv(probe.EnvPortalToken)
+		}
+		var err error
+		portalClient, err = probe.NewPortalClient(pURL, pToken, *timeout)
+		if err != nil {
+			fatalProbe(fmt.Sprintf("probe: %v", err))
+		}
+		if *local && !portalClient.IsLoopback {
+			fatalProbe("probe: --local cannot be used with --upload to a non-local portal target")
+		}
+		if cfg.RunID == "" {
+			authResp, err := portalClient.AuthorizeRun(ctx, *targetID, "", cfg.Profile)
+			if err != nil {
+				fatalProbe(fmt.Sprintf("probe: %v", err))
+			}
+			cfg.RunID = authResp.RunID
+			uploadToken = authResp.UploadToken
+			if cfg.BaselineToolHash == "" && authResp.BaselineToolHash != "" {
+				cfg.BaselineToolHash = authResp.BaselineToolHash
+			}
+		}
+	}
 
 	report, err := probe.Run(ctx, cfg)
 	if err != nil {
@@ -76,6 +115,13 @@ func runProbe(args []string) {
 	if err != nil {
 		fatalProbe(fmt.Sprintf("probe: marshaling report: %v", err))
 	}
+
+	if portalClient != nil {
+		if err := portalClient.UploadReport(ctx, report.RunID, outBytes, uploadToken); err != nil {
+			fatalProbe(fmt.Sprintf("probe: %v", err))
+		}
+	}
+
 	outBytes = append(outBytes, '\n')
 
 	if *outPath != "" {
