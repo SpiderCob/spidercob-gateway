@@ -41,12 +41,12 @@ func TestPortalClientAuthorizeAndUpload(t *testing.T) {
 	}
 
 	// Unverified target must fail with 403 error.
-	if _, err := client.AuthorizeRun(context.Background(), "tgt-unverified", "", "strict_prod"); err == nil || !strings.Contains(err.Error(), "403") {
+	if _, err := client.AuthorizeRun(context.Background(), "tgt-unverified", "https://example.com", "", "strict_prod"); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("expected 403 error for unverified target, got %v", err)
 	}
 
 	// Verified target authorizes and uploads report.
-	authResp, err := client.AuthorizeRun(context.Background(), "tgt-1", "client-1", "strict_prod")
+	authResp, err := client.AuthorizeRun(context.Background(), "tgt-1", "https://example.com", "client-1", "strict_prod")
 	if err != nil {
 		t.Fatalf("AuthorizeRun: %v", err)
 	}

@@ -59,15 +59,25 @@ check_not_contains() {
 echo "==> building the real spidercob binary"
 (cd "$repo_root" && go build -o "$work_dir/spidercob" ./cmd/spidercob)
 
+mcp_tok="$(openssl rand -hex 12)"
+rag_tok="$(openssl rand -hex 12)"
+portal_key="$(openssl rand -hex 12)"
+upload_grant="$(openssl rand -hex 12)"
+
 echo "==> starting local mock MCP/RAG/Portal fixture server on :${fixture_port}"
 cat >"$work_dir/fixture.py" <<'PYEOF'
 import http.server
 import json
+import os
 import sys
 import threading
 
 port = int(sys.argv[1])
 state_file = sys.argv[2]
+mcp_tok = os.environ["E2E_MCP_TOK"]
+rag_tok = os.environ["E2E_RAG_TOK"]
+portal_key = os.environ["E2E_PORTAL_KEY"]
+upload_grant = os.environ["E2E_UPLOAD_GRANT"]
 
 state = {"mcp_tools_call_seen": False, "uploaded_runs": [], "uploaded_bodies": []}
 lock = threading.Lock()
@@ -98,7 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(403)
                 self.end_headers()
                 return
-            if self.headers.get("Authorization") != "Bearer e2e-mcp-secret-tok":
+            if self.headers.get("Authorization") != "Bearer " + mcp_tok:
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -108,6 +118,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             if rpc.get("method") == "initialize":
                 self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-06-18"}}).encode())
+            elif rpc.get("method") == "notifications/initialized":
+                self.wfile.write(b"{}")
             else:
                 self.wfile.write(json.dumps({
                     "jsonrpc": "2.0",
@@ -128,7 +140,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/rag":
-            if self.headers.get("Authorization") != "Bearer e2e-rag-secret-tok":
+            if self.headers.get("Authorization") != "Bearer " + rag_tok:
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -151,14 +163,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/v1/prove/targets/tgt-verified/runs":
-            if self.headers.get("Authorization") != "Bearer e2e-portal-api-key":
+            if self.headers.get("Authorization") != "Bearer " + portal_key:
                 self.send_response(401)
                 self.end_headers()
                 return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"run_id":"run-e2e-99","upload_token":"grant-e2e-tok"}')
+            self.wfile.write(json.dumps({"run_id": "run-e2e-99", "upload_token": upload_grant}).encode())
             return
 
         self.send_response(404)
@@ -167,7 +179,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         raw = self._read_body()
         if self.path == "/api/v1/prove/runs/run-e2e-99/report":
-            if self.headers.get("Authorization") != "Bearer grant-e2e-tok":
+            if self.headers.get("Authorization") != "Bearer " + upload_grant:
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -190,7 +202,8 @@ save_state()
 http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 PYEOF
 
-python3 "$work_dir/fixture.py" "$fixture_port" "$work_dir/state.json" &
+E2E_MCP_TOK="$mcp_tok" E2E_RAG_TOK="$rag_tok" E2E_PORTAL_KEY="$portal_key" E2E_UPLOAD_GRANT="$upload_grant" \
+	python3 "$work_dir/fixture.py" "$fixture_port" "$work_dir/state.json" &
 fixture_pid=$!
 
 for _ in $(seq 1 30); do
@@ -201,28 +214,28 @@ for _ in $(seq 1 30); do
 done
 
 echo "==> 1. MCP server probe (read-only initialize/tools/list + token redaction)"
-mcp_out="$(SPIDERCOB_PROBE_TOKEN="e2e-mcp-secret-tok" "$work_dir/spidercob" probe \
+mcp_out="$(SPIDERCOB_PROBE_TOKEN="$mcp_tok" "$work_dir/spidercob" probe \
 	-target "${fixture_base}/mcp" -type mcp_server -env staging -rate-limit 10 -local)"
 check_contains "MCP report includes mcp.auth.unauthenticated_initialize" "$mcp_out" '"mcp.auth.unauthenticated_initialize"'
 check_contains "MCP report includes mcp.origin.validation" "$mcp_out" '"mcp.origin.validation"'
 check_contains "MCP report includes mcp.tools.poisoning_scan" "$mcp_out" '"mcp.tools.poisoning_scan"'
 check_contains "MCP report includes mcp.tools.schema_drift" "$mcp_out" '"mcp.tools.schema_drift"'
 check_contains "MCP report includes mcp.tools.overbroad_schema" "$mcp_out" '"mcp.tools.overbroad_schema"'
-check_not_contains "MCP probe token redacted from output" "$mcp_out" "e2e-mcp-secret-tok"
+check_not_contains "MCP probe token redacted from output" "$mcp_out" "$mcp_tok"
 
 echo "==> 2. RAG endpoint probe + --upload (redacted report ingestion)"
-rag_out="$(SPIDERCOB_PROBE_TOKEN="e2e-rag-secret-tok" SPIDERCOB_API_KEY="e2e-portal-api-key" \
+rag_out="$(SPIDERCOB_PROBE_TOKEN="$rag_tok" SPIDERCOB_API_KEY="$portal_key" \
 	"$work_dir/spidercob" probe \
 	-target "${fixture_base}/rag" -type rag_endpoint -env staging -rate-limit 10 -local \
 	-upload -portal-url "${fixture_base}" -target-id "tgt-verified")"
 check_contains "RAG report includes run_id from portal" "$rag_out" '"run-e2e-99"'
 check_contains "RAG report includes rag.response.pii_secret_leak" "$rag_out" '"rag.response.pii_secret_leak"'
-check_not_contains "RAG probe token redacted from output" "$rag_out" "e2e-rag-secret-tok"
+check_not_contains "RAG probe token redacted from output" "$rag_out" "$rag_tok"
 check_not_contains "AWS key redacted from RAG output" "$rag_out" "AKIAIOSFODNN7EXAMPLE"
 
 echo "==> 3. Portal 403 gate on unverified target"
 set +e
-unverified_err="$(SPIDERCOB_API_KEY="e2e-portal-api-key" "$work_dir/spidercob" probe \
+unverified_err="$(SPIDERCOB_API_KEY="$portal_key" "$work_dir/spidercob" probe \
 	-target "${fixture_base}/rag" -type rag_endpoint -local \
 	-upload -portal-url "${fixture_base}" -target-id "tgt-unverified" 2>&1)"
 unverified_rc=$?
@@ -235,7 +248,7 @@ state_json="$(cat "$work_dir/state.json")"
 check_contains "MCP probe never called tools/call" "$state_json" '"mcp_tools_call_seen": false'
 check_contains "Portal received uploaded run" "$state_json" '"run-e2e-99"'
 check_not_contains "Uploaded report has no raw AWS key" "$state_json" "AKIAIOSFODNN7EXAMPLE"
-check_not_contains "Uploaded report has no raw RAG token" "$state_json" "e2e-rag-secret-tok"
+check_not_contains "Uploaded report has no raw RAG token" "$state_json" "$rag_tok"
 
 echo
 echo "e2e probe mcp/rag: ${pass} passed, ${fail} failed"

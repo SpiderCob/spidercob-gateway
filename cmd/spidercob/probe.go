@@ -93,9 +93,12 @@ func runProbe(args []string) {
 			fatalProbe("probe: --local cannot be used with --upload to a non-local portal target")
 		}
 		if cfg.RunID == "" {
-			authResp, err := portalClient.AuthorizeRun(ctx, *targetID, "", cfg.Profile)
+			authResp, err := portalClient.AuthorizeRun(ctx, *targetID, cfg.TargetURL, "", cfg.Profile)
 			if err != nil {
 				fatalProbe(fmt.Sprintf("probe: %v", err))
+			}
+			if authResp.TargetURL != "" && authResp.TargetURL != cfg.TargetURL {
+				fatalProbe(fmt.Sprintf("probe: portal authorized target %q does not match -target %q", authResp.TargetURL, cfg.TargetURL))
 			}
 			cfg.RunID = authResp.RunID
 			uploadToken = authResp.UploadToken
@@ -115,24 +118,24 @@ func runProbe(args []string) {
 	if err != nil {
 		fatalProbe(fmt.Sprintf("probe: marshaling report: %v", err))
 	}
+	reportLine := append(append([]byte(nil), outBytes...), '\n')
+
+	// Always publish the completed report locally before uploading so an upload
+	// error never discards a finished probe run.
+	if *outPath != "" {
+		if err := os.WriteFile(*outPath, reportLine, 0o600); err != nil {
+			fatalProbe(fmt.Sprintf("probe: writing report to %s: %v", *outPath, err))
+		}
+	} else {
+		if _, err := os.Stdout.Write(reportLine); err != nil {
+			fatalProbe(fmt.Sprintf("probe: writing report to stdout: %v", err))
+		}
+	}
 
 	if portalClient != nil {
 		if err := portalClient.UploadReport(ctx, report.RunID, outBytes, uploadToken); err != nil {
 			fatalProbe(fmt.Sprintf("probe: %v", err))
 		}
-	}
-
-	outBytes = append(outBytes, '\n')
-
-	if *outPath != "" {
-		if err := os.WriteFile(*outPath, outBytes, 0o600); err != nil {
-			fatalProbe(fmt.Sprintf("probe: writing report to %s: %v", *outPath, err))
-		}
-		return
-	}
-
-	if _, err := os.Stdout.Write(outBytes); err != nil {
-		fatalProbe(fmt.Sprintf("probe: writing report to stdout: %v", err))
 	}
 }
 

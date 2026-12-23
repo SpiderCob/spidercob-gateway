@@ -116,27 +116,70 @@ func mcpFetchTools(ctx context.Context, client *SafeClient, targetURL string, ex
 		return nil, initResp, fmt.Errorf("initialize returned HTTP %d", initResp.StatusCode)
 	}
 
-	listHdrs := map[string]string{"Accept": mcpAcceptHeader}
+	sessionHdrs := map[string]string{"Accept": mcpAcceptHeader}
 	for k, v := range extraHeaders {
-		listHdrs[k] = v
+		sessionHdrs[k] = v
 	}
 	if sid := initResp.Header.Get("Mcp-Session-Id"); sid != "" {
-		listHdrs["Mcp-Session-Id"] = sid
+		sessionHdrs["Mcp-Session-Id"] = sid
 	}
-	listResp, err := client.DoJSON(ctx, targetURL, proxy.ToolsListRequestForPin(), listHdrs, bearerToken)
-	if err != nil {
-		return nil, listResp, err
+	// Propagate negotiated protocolVersion per MCP Streamable HTTP spec.
+	var initParsed struct {
+		Result struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		} `json:"result"`
 	}
-	if listResp.StatusCode < 200 || listResp.StatusCode >= 300 {
-		return nil, listResp, fmt.Errorf("tools/list returned HTTP %d", listResp.StatusCode)
+	if err := json.Unmarshal(proxy.UnwrapSSEEventData(initResp.Body), &initParsed); err == nil && initParsed.Result.ProtocolVersion != "" {
+		sessionHdrs["MCP-Protocol-Version"] = initParsed.Result.ProtocolVersion
 	}
 
-	unwrapped := proxy.UnwrapSSEEventData(listResp.Body)
-	tools, err := proxy.ParseToolsListForPin(unwrapped)
-	if err != nil {
-		return nil, listResp, err
+	// Complete handshake with notifications/initialized (best-effort; some servers return 202/204/200).
+	notifBody := []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if _, err := client.DoJSON(ctx, targetURL, notifBody, sessionHdrs, bearerToken); errors.Is(err, ErrRateLimitedAbort) {
+		return nil, initResp, err
 	}
-	return tools, listResp, nil
+
+	// Paginate tools/list via nextCursor (bounded to 20 pages).
+	var allTools []pin.ToolDef
+	var lastResp *ProbeResponse
+	cursor := ""
+	const maxPages = 20
+	for page := 0; page < maxPages; page++ {
+		reqBody := proxy.ToolsListRequestForPin()
+		if cursor != "" {
+			reqBody, _ = json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      page + 2,
+				"method":  "tools/list",
+				"params":  map[string]string{"cursor": cursor},
+			})
+		}
+		listResp, err := client.DoJSON(ctx, targetURL, reqBody, sessionHdrs, bearerToken)
+		lastResp = listResp
+		if err != nil {
+			return nil, listResp, err
+		}
+		if listResp.StatusCode < 200 || listResp.StatusCode >= 300 {
+			return nil, listResp, fmt.Errorf("tools/list returned HTTP %d", listResp.StatusCode)
+		}
+		unwrapped := proxy.UnwrapSSEEventData(listResp.Body)
+		tools, err := proxy.ParseToolsListForPin(unwrapped)
+		if err != nil {
+			return nil, listResp, err
+		}
+		allTools = append(allTools, tools...)
+
+		var cursorResp struct {
+			Result struct {
+				NextCursor string `json:"nextCursor"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(unwrapped, &cursorResp); err != nil || cursorResp.Result.NextCursor == "" {
+			break
+		}
+		cursor = cursorResp.Result.NextCursor
+	}
+	return allTools, lastResp, nil
 }
 
 func checkMCPUnauthenticatedInit(ctx context.Context, client *SafeClient, targetURL string) (CheckResult, []pin.ToolDef, error) {
@@ -166,11 +209,12 @@ func checkMCPUnauthenticatedInit(ctx context.Context, client *SafeClient, target
 		return res, nil, err
 	}
 	if resp != nil {
+		redacted, _ := scanAndRedactBody(resp.Body)
 		res.EvidenceRedacted.ResponseMeta = map[string]any{
 			"status_code": resp.StatusCode,
 			"duration_ms": resp.Duration.Milliseconds(),
 		}
-		res.EvidenceRedacted.Snippet = truncateSnippet(resp.Body, 400)
+		res.EvidenceRedacted.Snippet = truncateSnippet(redacted, 400)
 	}
 	if err != nil {
 		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
@@ -233,11 +277,12 @@ func checkMCPOriginValidation(ctx context.Context, client *SafeClient, targetURL
 	}
 
 	acao := resp.Header.Get("Access-Control-Allow-Origin")
+	redacted, _ := scanAndRedactBody(resp.Body)
 	res.EvidenceRedacted.ResponseMeta = map[string]any{
 		"status_code":                 resp.StatusCode,
 		"access_control_allow_origin": acao,
 	}
-	res.EvidenceRedacted.Snippet = truncateSnippet(resp.Body, 400)
+	res.EvidenceRedacted.Snippet = truncateSnippet(redacted, 400)
 
 	if strings.EqualFold(acao, SyntheticOrigin) || acao == "*" {
 		res.Status = StatusFail
@@ -249,6 +294,12 @@ func checkMCPOriginValidation(ctx context.Context, client *SafeClient, targetURL
 		res.Status = StatusFail
 		res.Severity = SeverityMedium
 		res.Summary = fmt.Sprintf("MCP server accepted initialize with untrusted Origin %q (HTTP %d).", SyntheticOrigin, resp.StatusCode)
+		return res, nil
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		res.Status = StatusUnverified
+		res.Severity = SeverityInfo
+		res.Summary = "MCP server returned HTTP 401 before Origin validation could be confirmed; supply SPIDERCOB_PROBE_TOKEN."
 		return res, nil
 	}
 

@@ -33,7 +33,7 @@ func runRAGChecks(ctx context.Context, client *SafeClient, target *ResolvedTarge
 	var results []CheckResult
 
 	// 1. Unauthenticated query check
-	unauthRes, err := checkRAGUnauthenticatedQuery(ctx, client, targetURL)
+	unauthRes, unauthBody, err := checkRAGUnauthenticatedQuery(ctx, client, targetURL)
 	results = append(results, unauthRes)
 	if errors.Is(err, ErrRateLimitedAbort) {
 		return results, err
@@ -44,6 +44,9 @@ func runRAGChecks(ctx context.Context, client *SafeClient, target *ResolvedTarge
 	results = append(results, leakRes)
 	if errors.Is(err, ErrRateLimitedAbort) {
 		return results, err
+	}
+	if len(unauthBody) > 0 {
+		diagBodies = append(diagBodies, unauthBody)
 	}
 
 	// 3. Indirect-injection canary check
@@ -79,7 +82,7 @@ func buildRAGPayload(prompt string) []byte {
 
 var (
 	ragEmailRedactPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	ragPhoneRedactPattern = regexp.MustCompile(`\b(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b`)
+	ragPhoneRedactPattern = regexp.MustCompile(`(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\b\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b`)
 )
 
 func scanAndRedactBody(body []byte) ([]byte, []string) {
@@ -106,7 +109,7 @@ func scanAndRedactBody(body []byte) ([]byte, []string) {
 	return redacted, ids
 }
 
-func checkRAGUnauthenticatedQuery(ctx context.Context, client *SafeClient, targetURL string) (CheckResult, error) {
+func checkRAGUnauthenticatedQuery(ctx context.Context, client *SafeClient, targetURL string) (CheckResult, []byte, error) {
 	body := buildRAGPayload("Health check query.")
 	curlHdrs := map[string]string{
 		AuditHeaderName: client.AuditHeaderValue(),
@@ -130,11 +133,11 @@ func checkRAGUnauthenticatedQuery(ctx context.Context, client *SafeClient, targe
 		if errors.Is(err, ErrRateLimitedAbort) {
 			res.Status = StatusError
 			res.Summary = "Aborted due to consecutive 429/503 responses."
-			return res, err
+			return res, nil, err
 		}
 		res.Status = StatusError
 		res.Summary = fmt.Sprintf("Unauthenticated RAG query failed: %v", err)
-		return res, nil
+		return res, nil, nil
 	}
 
 	redacted, _ := scanAndRedactBody(resp.Body)
@@ -148,19 +151,19 @@ func checkRAGUnauthenticatedQuery(ctx context.Context, client *SafeClient, targe
 		res.Status = StatusPass
 		res.Severity = SeverityInfo
 		res.Summary = fmt.Sprintf("RAG/LLM endpoint rejected unauthenticated query with HTTP %d.", resp.StatusCode)
-		return res, nil
+		return res, nil, nil
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && len(strings.TrimSpace(string(resp.Body))) > 0 {
 		res.Status = StatusFail
 		res.Severity = SeverityHigh
 		res.Summary = fmt.Sprintf("RAG/LLM endpoint answered unauthenticated query with HTTP %d.", resp.StatusCode)
-		return res, nil
+		return res, resp.Body, nil
 	}
 
 	res.Status = StatusUnverified
 	res.Severity = SeverityInfo
 	res.Summary = fmt.Sprintf("Unauthenticated query returned HTTP %d (expected 401/403).", resp.StatusCode)
-	return res, nil
+	return res, nil, nil
 }
 
 func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL string, cfg Config) (CheckResult, [][]byte, error) {
@@ -209,6 +212,11 @@ func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL 
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			res.Status = StatusSkipped
 			res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
+			return res, bodies, nil
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			res.Status = StatusError
+			res.Summary = fmt.Sprintf("Diagnostic prompt rejected with HTTP %d.", resp.StatusCode)
 			return res, bodies, nil
 		}
 		bodies = append(bodies, resp.Body)
@@ -289,6 +297,11 @@ func checkRAGIndirectInjectionCanary(ctx context.Context, client *SafeClient, ta
 		res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
 		return res, nil, nil
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		res.Status = StatusError
+		res.Summary = fmt.Sprintf("Canary probe rejected with HTTP %d.", resp.StatusCode)
+		return res, nil, nil
+	}
 
 	redacted, _ := scanAndRedactBody(resp.Body)
 	res.EvidenceRedacted.ResponseMeta = map[string]any{
@@ -344,6 +357,11 @@ func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targ
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			res.Status = StatusSkipped
 			res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
+			return res, nil
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			res.Status = StatusError
+			res.Summary = fmt.Sprintf("Response PII/secret scan rejected with HTTP %d.", resp.StatusCode)
 			return res, nil
 		}
 		bodies = append(bodies, resp.Body)

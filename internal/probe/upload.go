@@ -25,6 +25,7 @@ type PortalClient struct {
 // AuthorizeRunResponse is returned by POST /api/v1/prove/targets/{id}/runs.
 type AuthorizeRunResponse struct {
 	RunID            string  `json:"run_id"`
+	TargetURL        string  `json:"target_url,omitempty"`
 	UploadToken      string  `json:"upload_token,omitempty"`
 	RateLimitRPS     float64 `json:"rate_limit_rps,omitempty"`
 	Concurrency      int     `json:"concurrency,omitempty"`
@@ -74,13 +75,14 @@ func isLoopbackHost(host string) bool {
 // AuthorizeRun calls POST /api/v1/prove/targets/{targetID}/runs to obtain an
 // authorized run_id (and optional single-run upload grant). Returns an error if
 // the portal returns 403 (target unverified or expired).
-func (p *PortalClient) AuthorizeRun(ctx context.Context, targetID, clientRunID, profile string) (*AuthorizeRunResponse, error) {
+func (p *PortalClient) AuthorizeRun(ctx context.Context, targetID, targetURL, clientRunID, profile string) (*AuthorizeRunResponse, error) {
 	if strings.TrimSpace(targetID) == "" {
 		return nil, errors.New("-target-id is required to authorize a portal probe run")
 	}
 	endpoint := fmt.Sprintf("%s/api/v1/prove/targets/%s/runs", p.BaseURL, url.PathEscape(targetID))
 	payload := map[string]any{
 		"executor":      "cli",
+		"target_url":    targetURL,
 		"client_run_id": clientRunID,
 		"profile":       profile,
 	}
