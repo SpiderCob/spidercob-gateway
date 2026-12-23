@@ -318,6 +318,101 @@ func TestGateway_SSEResponse_DistinguishesEOFAndReadFailure(t *testing.T) {
 	}
 }
 
+func TestGateway_SSEResponse_PassiveGETExpiresUnlessDeliveringEvents(t *testing.T) {
+	for _, sendEvent := range []bool{false, true} {
+		name := "silent"
+		if sendEvent {
+			name = "event refreshes idle clock"
+		}
+		t.Run(name, func(t *testing.T) {
+			event := "data: " + strings.Repeat("x", 5000) + "\n\n"
+			emit := make(chan struct{})
+			teardown := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodPost:
+					w.Header().Set("Mcp-Session-Id", "upstream-session")
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+				case http.MethodDelete:
+					close(teardown)
+					w.WriteHeader(http.StatusNoContent)
+				case http.MethodGet:
+					w.Header().Set("Content-Type", "text/event-stream")
+					flusher := w.(http.Flusher)
+					flusher.Flush()
+					select {
+					case <-emit:
+						_, _ = io.WriteString(w, event)
+						flusher.Flush()
+						select {
+						case <-teardown:
+						case <-r.Context().Done():
+						}
+					case <-teardown:
+					case <-r.Context().Done():
+					}
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			gw := newSSETestGateway(t, upstream.URL)
+			sessionID, _ := initialize(t, gw, "streamy")
+			sess, ok := gw.sessions.get(sessionID)
+			if !ok {
+				t.Fatal("initialized session not found")
+			}
+			downstream := httptest.NewServer(gw)
+			t.Cleanup(downstream.Close)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, downstream.URL+"/mcp/streamy/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			authorize(req)
+			req.Header.Set("Mcp-Session-Id", sessionID)
+			resp, err := downstream.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || !isSSEResponse(resp) {
+				t.Fatalf("HTTP %d Content-Type %q, want HTTP 200 SSE", resp.StatusCode, resp.Header.Get("Content-Type"))
+			}
+
+			expireIdleClock := func() {
+				sess.mu.Lock()
+				sess.lastActive = time.Now().Add(-gw.sessions.idleTimeout)
+				sess.mu.Unlock()
+			}
+			expireIdleClock()
+			if sendEvent {
+				close(emit)
+				prefix := make([]byte, len("data: "))
+				if _, err := io.ReadFull(resp.Body, prefix); err != nil || string(prefix) != "data: " {
+					t.Fatalf("event prefix = %q, error = %v", prefix, err)
+				}
+				sess.mu.Lock()
+				lastActive := sess.lastActive
+				sess.mu.Unlock()
+				if time.Since(lastActive) >= gw.sessions.idleTimeout {
+					t.Fatal("event delivery did not refresh the idle clock")
+				}
+				expireIdleClock()
+			}
+			gw.sessions.reapIdle(ctx)
+			if _, ok := gw.sessions.get(sessionID); ok {
+				t.Fatal("passive GET stream prevented idle session expiry")
+			}
+			select {
+			case <-teardown:
+			default:
+				t.Fatal("reaper did not tear down the upstream session")
+			}
+		})
+	}
+}
+
 func TestGateway_UpstreamTimeoutStillBoundsHeadersAndBufferedBodies(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, contentType string

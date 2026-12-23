@@ -66,10 +66,14 @@ type mcpSession struct {
 	teardownDone bool
 }
 
-func (s *mcpSession) touch() {
+func (s *mcpSession) touch() bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ending {
+		return false
+	}
 	s.lastActive = time.Now()
-	s.mu.Unlock()
+	return true
 }
 
 func (s *mcpSession) acquire() bool {

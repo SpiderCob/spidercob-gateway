@@ -638,11 +638,18 @@ func (g *Gateway) newUpstream(ctx context.Context, nc *nodeConfig) (sessionUpstr
 // redaction applied, silently reopening exactly what that filtering
 // exists to close.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, sess *mcpSession, newSession bool, rpcMethod, toolName string, body []byte, blockOnScanFlag bool) {
-	if !sess.acquire() {
-		http.Error(w, "session not found", http.StatusNotFound)
-		return
+	if r.Method == http.MethodGet {
+		if !sess.touch() {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+	} else {
+		if !sess.acquire() {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		defer sess.release()
 	}
-	defer sess.release()
 
 	streamer, ok := sess.upstream.(streamingRoundTripper)
 	if !ok {
@@ -925,6 +932,9 @@ func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess 
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			if r.Method == http.MethodGet {
+				sess.touch()
+			}
 			total += n
 			if total > g.maxStreamBytes {
 				truncated = true
