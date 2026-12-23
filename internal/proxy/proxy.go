@@ -350,6 +350,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = b
 		request, ok := parseRPCRequest(body)
 		if !ok {
+			g.enqueueAudit(claims, rpcMethod+":invalid_request", auditResource(nodeName, toolName))
 			http.Error(sr, "invalid JSON-RPC request", http.StatusBadRequest)
 			return
 		}
