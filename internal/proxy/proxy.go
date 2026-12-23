@@ -647,21 +647,42 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, sess *mcpSessi
 		return
 	}
 
-	resp, err := streamer.roundTrip(r)
+	var timeout *time.Timer
+	upstreamReq := r
+	if upstream, ok := streamer.(*httpUpstreamSession); ok && upstream.client.Timeout > 0 {
+		// The request must stay cancelable by its caller, but its own timeout
+		// is only needed until we know whether the response will be streamed.
+		ctx, cancel := context.WithCancelCause(r.Context())
+		defer cancel(nil)
+		timeout = time.AfterFunc(upstream.client.Timeout, func() { cancel(context.DeadlineExceeded) })
+		defer timeout.Stop()
+		upstreamReq = r.WithContext(ctx)
+	}
+
+	resp, err := streamer.roundTrip(upstreamReq)
 	if err != nil {
 		writeUpstreamError(w, err)
 		return
 	}
 	defer resp.Body.Close()
 
-	if rpcMethod == "tools/list" || !isSSEResponse(resp) {
-		buf := newBufferedResponseWriter(g.maxBufferedResponseBytes)
-		writeUpstreamResponse(buf, resp)
-		g.finishBufferedForward(w, r, sess, newSession, rpcMethod, toolName, buf, body, blockOnScanFlag)
-		return
+	if rpcMethod != "tools/list" && isSSEResponse(resp) {
+		if window, ok := g.scanners.NewResponseWindow(); ok {
+			if timeout != nil && !timeout.Stop() {
+				writeUpstreamError(w, context.DeadlineExceeded)
+				return
+			}
+			g.forwardStreaming(w, r, sess, newSession, rpcMethod, toolName, resp, window, blockOnScanFlag)
+			return
+		}
 	}
 
-	g.forwardStreaming(w, r, sess, newSession, rpcMethod, toolName, resp, body, blockOnScanFlag)
+	buf := newBufferedResponseWriter(g.maxBufferedResponseBytes)
+	if err := writeUpstreamResponse(buf, resp); err != nil && !buf.overflow {
+		writeUpstreamError(w, err)
+		return
+	}
+	g.finishBufferedForward(w, r, sess, newSession, rpcMethod, toolName, buf, body, blockOnScanFlag)
 }
 
 // finishBufferedForward is today's original forward() body -- DLP-scan
@@ -827,19 +848,8 @@ const streamCopyChunkSize = 32 * 1024
 // forwardStreaming relays resp's body to the client incrementally,
 // scanning through a windowed ResponseWindow so a secret/PII match
 // spanning a chunk boundary is still caught before anything unsafe is
-// released (issue #55). If no configured scanner implements
-// StreamScanner, it falls back to the safe pre-existing default --
-// buffer the whole thing and scan it in one pass -- rather than ever
-// forwarding streamed bytes with no scanning applied at all.
-func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess *mcpSession, newSession bool, rpcMethod, toolName string, resp *http.Response, body []byte, blockOnScanFlag bool) {
-	window, ok := g.scanners.NewResponseWindow()
-	if !ok {
-		buf := newBufferedResponseWriter(g.maxBufferedResponseBytes)
-		writeUpstreamResponse(buf, resp)
-		g.finishBufferedForward(w, r, sess, newSession, rpcMethod, toolName, buf, body, blockOnScanFlag)
-		return
-	}
-
+// released (issue #55).
+func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess *mcpSession, newSession bool, rpcMethod, toolName string, resp *http.Response, window scan.ResponseWindow, blockOnScanFlag bool) {
 	for k, vv := range resp.Header {
 		if strings.EqualFold(k, "Mcp-Session-Id") || strings.EqualFold(k, "Content-Length") {
 			// Mcp-Session-Id: never leak the upstream's own session id to
@@ -903,6 +913,7 @@ func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess 
 
 	var allVerdicts []scan.Verdict
 	var total int
+	var streamErr error
 	truncated := false
 	blockedScan := false
 	buf := make([]byte, streamCopyChunkSize)
@@ -928,10 +939,13 @@ func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess 
 			writeAndFlush(flushed)
 		}
 		if readErr != nil {
-			break // EOF (normal end of stream) or a real read error -- either way, nothing more is coming.
+			if readErr != io.EOF {
+				streamErr = readErr
+			}
+			break
 		}
 	}
-	if !truncated && !blockedScan {
+	if !truncated && !blockedScan && streamErr == nil {
 		flushed, verdicts := window.Flush()
 		allVerdicts = append(allVerdicts, verdicts...)
 		if blockedByVerdict(verdicts) {
@@ -959,6 +973,17 @@ func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess 
 		if claims, ok := AuthClaimsFromContext(r.Context()); ok {
 			g.enqueueAudit(claims, rpcMethod+":response_blocked_scan", auditResource(sess.node, toolName))
 		}
+	}
+	if streamErr != nil {
+		if r.Context().Err() == nil {
+			slog.Warn("upstream SSE stream interrupted", "node", sess.node, "rpc_method", rpcMethod, "err", streamErr)
+			if claims, ok := AuthClaimsFromContext(r.Context()); ok {
+				g.enqueueAudit(claims, rpcMethod+":stream_interrupted", auditResource(sess.node, toolName))
+			}
+		}
+		// Headers are already sent. Abort the HTTP stream so the client
+		// sees a read error rather than a successfully completed body.
+		panic(http.ErrAbortHandler)
 	}
 }
 
@@ -1011,8 +1036,8 @@ type httpUpstreamSession struct {
 // implement: a real round trip to the upstream, returning its response
 // headers before the body is consumed, so forward() can inspect
 // Content-Type and pick a buffered or windowed-streaming copy strategy
-// before committing to either (issue #55). Only httpUpstreamSession
-// implements this -- stdio nodes have no HTTP-level streaming signal to
+// before committing to either (issue #55). HTTP and in-process sessions
+// implement this -- stdio nodes have no HTTP-level streaming signal to
 // detect. A sessionUpstream that doesn't implement it makes forward()
 // fall back to today's ServeHTTP(buf, r) full-buffer path unchanged,
 // the same "optional interface, absence means fall back to existing
@@ -1028,6 +1053,14 @@ type streamingRoundTripper interface {
 // ServeHTTP (which then copies the body itself) and forward()'s
 // streaming-capable path (which inspects headers first).
 func (u *httpUpstreamSession) roundTrip(r *http.Request) (*http.Response, error) {
+	// forward owns the timeout here so it can disarm it for SSE after
+	// receiving the headers. Reuse the transport without its client timeout.
+	client := *u.client
+	client.Timeout = 0
+	return u.roundTripWithClient(r, &client)
+}
+
+func (u *httpUpstreamSession) roundTripWithClient(r *http.Request, client *http.Client) (*http.Response, error) {
 	outURL := *u.upstreamURL
 	outURL.Path = singleJoiningSlash(u.upstreamURL.Path, r.URL.Path)
 
@@ -1048,7 +1081,7 @@ func (u *httpUpstreamSession) roundTrip(r *http.Request) (*http.Response, error)
 		outReq.Header.Del("Mcp-Session-Id") // never forward the gateway's own minted ID upstream
 	}
 
-	resp, err := u.client.Do(outReq)
+	resp, err := client.Do(outReq)
 	if err != nil {
 		return nil, err
 	}
@@ -1065,7 +1098,7 @@ func (u *httpUpstreamSession) roundTrip(r *http.Request) (*http.Response, error)
 // never leaked to the client), status, and full body into w -- the
 // shared tail end of both ServeHTTP and forward()'s non-streaming,
 // already-round-tripped path.
-func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
+func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response) error {
 	for k, vv := range resp.Header {
 		if strings.EqualFold(k, "Mcp-Session-Id") {
 			continue
@@ -1075,11 +1108,12 @@ func writeUpstreamResponse(w http.ResponseWriter, resp *http.Response) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	_, err := io.Copy(w, resp.Body)
+	return err
 }
 
 func (u *httpUpstreamSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	resp, err := u.roundTrip(r)
+	resp, err := u.roundTripWithClient(r, u.client)
 	if err != nil {
 		writeUpstreamError(w, err)
 		return

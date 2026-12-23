@@ -177,6 +177,105 @@ func TestGateway_SSEResponse_DeliversChunksIncrementally(t *testing.T) {
 	}
 }
 
+func TestGateway_SSEResponse_DeliversResultBeyondUpstreamTimeout(t *testing.T) {
+	const result = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}\n\n"
+	upstream := newSSEUpstreamServer(t, [][]byte{[]byte(": working\n\n"), []byte(result)}, 250*time.Millisecond)
+	t.Cleanup(upstream.Close)
+	gw := newSSETestGateway(t, upstream.URL)
+	gw.client.Timeout = 100 * time.Millisecond
+	sessionID, _ := initialize(t, gw, "streamy")
+
+	rec := doWithSession(gw, "streamy", sessionID, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow_tool"}}`)
+	if rec.Code != http.StatusOK || rec.Body.String() != ": working\n\n"+result {
+		t.Fatalf("HTTP %d body = %q; want HTTP 200 with delayed JSON-RPC result %q", rec.Code, rec.Body.String(), result)
+	}
+}
+
+func TestGateway_SSEResponse_DistinguishesEOFAndReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, length string
+		wantReadErr  bool
+	}{
+		{name: "empty stream"},
+		{name: "interrupted stream", length: "128", wantReadErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if jsonRPCMethod(body) == "initialize" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.length != "" {
+					w.Header().Set("Content-Length", tc.length)
+				}
+				w.(http.Flusher).Flush()
+			}))
+			t.Cleanup(upstream.Close)
+			gw := newSSETestGateway(t, upstream.URL)
+			sessionID, _ := initialize(t, gw, "streamy")
+			downstream := httptest.NewServer(gw)
+			t.Cleanup(downstream.Close)
+
+			req, err := http.NewRequest(http.MethodPost, downstream.URL+"/mcp/streamy/", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow_tool"}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			authorize(req)
+			req.Header.Set("Mcp-Session-Id", sessionID)
+			resp, err := downstream.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || len(body) != 0 || (err != nil) != tc.wantReadErr {
+				t.Fatalf("HTTP %d body = %q, read error = %v; want HTTP 200 with empty body and read error = %v", resp.StatusCode, body, err, tc.wantReadErr)
+			}
+		})
+	}
+}
+
+func TestGateway_UpstreamTimeoutStillBoundsHeadersAndBufferedBodies(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, contentType string
+	}{
+		{name: "waiting for headers", method: "tools/call"},
+		{name: "buffering JSON", method: "tools/call", contentType: "application/json"},
+		{name: "buffering SSE tools/list", method: "tools/list", contentType: "text/event-stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if jsonRPCMethod(body) == "initialize" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+					return
+				}
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			gw := newSSETestGateway(t, upstream.URL)
+			gw.client.Timeout = 100 * time.Millisecond
+			sessionID, _ := initialize(t, gw, "streamy")
+
+			rec := doWithSession(gw, "streamy", sessionID, `{"jsonrpc":"2.0","id":2,"method":"`+tc.method+`","params":{"name":"slow_tool"}}`)
+			if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "context deadline exceeded") {
+				t.Fatalf("HTTP %d body = %q; want HTTP 502 for the upstream deadline", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestGateway_SSEResponse_RedactsSecretSplitAcrossChunks(t *testing.T) {
 	// A fake AWS-key-shaped string split mid-key across two upstream
 	// writes, with no framing in between -- a real chunk boundary
