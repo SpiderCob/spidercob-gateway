@@ -339,6 +339,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// coarse node-level bool.
 	var body []byte
 	var toolName string
+	var toolArguments json.RawMessage
 	if r.Body != nil && r.Method == http.MethodPost {
 		b, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
 		if err != nil {
@@ -347,10 +348,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = r.Body.Close()
 		body = b
-		rpcMethod = jsonRPCMethod(body)
-		if rpcMethod == "tools/call" {
-			toolName = jsonRPCToolName(body)
+		request, ok := parseRPCRequest(body)
+		if !ok {
+			g.enqueueAudit(claims, rpcMethod+":invalid_request", auditResource(nodeName, toolName))
+			http.Error(sr, "invalid JSON-RPC request", http.StatusBadRequest)
+			return
 		}
+		rpcMethod, toolName, toolArguments = request.method, request.toolName, request.arguments
 	}
 
 	decision := g.policy.Decide(r.Context(), claims.Subject, nodeName, rpcMethod, toolName)
@@ -390,7 +394,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if exists && schema != nil {
-			if err := pin.ValidateArguments(schema, jsonRPCToolArguments(body)); err != nil {
+			if err := pin.ValidateArguments(schema, toolArguments); err != nil {
 				// err.Error() already self-describes its specific failure
 				// mode (e.g. "arguments do not match pinned schema: ...",
 				// or a schema parse/resolve failure) -- don't prepend
@@ -1194,47 +1198,6 @@ func (u *stdioUpstreamSession) teardown(ctx context.Context) error {
 }
 
 func (u *stdioUpstreamSession) alive() bool { return u.node.Alive() }
-
-func jsonRPCMethod(body []byte) string {
-	var m struct {
-		Method string `json:"method"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return "?"
-	}
-	return m.Method
-}
-
-// jsonRPCToolName extracts params.name from a tools/call request body --
-// the tool name policy decisions need for tool-level rules.
-func jsonRPCToolName(body []byte) string {
-	var m struct {
-		Params struct {
-			Name string `json:"name"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return ""
-	}
-	return m.Params.Name
-}
-
-// jsonRPCToolArguments extracts params.arguments from a tools/call
-// request body -- the raw JSON schema enforcement (issue #11) validates
-// against a tool's pinned inputSchema. Returns nil (not an error) on a
-// malformed body; the caller treats that the same as "no arguments,"
-// consistent with jsonRPCToolName's own best-effort-extraction posture.
-func jsonRPCToolArguments(body []byte) json.RawMessage {
-	var m struct {
-		Params struct {
-			Arguments json.RawMessage `json:"arguments"`
-		} `json:"params"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil
-	}
-	return m.Params.Arguments
-}
 
 // filterToolsListResponse rewrites a tools/list JSON-RPC response's tools
 // array down to only what policy.FilterTools authorizes and, of those,

@@ -74,6 +74,11 @@ func TestGateway_QuarantinedToolCallRejectedWith403(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403 (quarantined tool), body = %s", rec.Code, rec.Body.String())
 	}
+	rec = doWithSession(gw, "jira", sessionID,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"Name":"delete_issue","arguments":{}}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("noncanonical tool name key: status = %d, want 400", rec.Code)
+	}
 }
 
 func TestGateway_PinnedNonDriftedToolCallSucceeds(t *testing.T) {

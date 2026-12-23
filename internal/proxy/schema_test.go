@@ -64,6 +64,11 @@ func TestGateway_SchemaInvalidCallRejected(t *testing.T) {
 	if n := strings.Count(rec.Body.String(), "pinned schema"); n != 1 {
 		t.Fatalf("expected \"pinned schema\" to appear exactly once (not duplicated), got %d times: %s", n, rec.Body.String())
 	}
+	rec = doWithSession(gw, "jira", sessionID,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_issues","Arguments":{}}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("noncanonical tool arguments key: status = %d, want 400", rec.Code)
+	}
 }
 
 func TestGateway_SchemaEnforcement_WrongArgumentTypeRejected(t *testing.T) {

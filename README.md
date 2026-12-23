@@ -26,6 +26,9 @@ Every request, allowed or denied, lands in a hash-chained audit log. There's an 
 
 ```bash
 git clone https://github.com/SpiderCob/spidercob-gateway && cd spidercob-gateway
+export DEMO_USERS_CSV="$(mktemp)"
+DEMO_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+printf 'username,password,groups\nadmin,%s,admin\n' "$DEMO_ADMIN_PASSWORD" > "$DEMO_USERS_CSV"
 docker compose -f demo/docker-compose.yml up -d --build
 ./demo/try.sh
 ```

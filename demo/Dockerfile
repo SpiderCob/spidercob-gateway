@@ -19,6 +19,5 @@ FROM gcr.io/distroless/static-debian12
 COPY --from=build /spidercob /spidercob
 COPY --from=build /leakyserver /leakyserver
 COPY demo/config.json /config.json
-COPY demo/users.csv /users.csv
 ENTRYPOINT ["/spidercob"]
 CMD ["-config", "/config.json"]

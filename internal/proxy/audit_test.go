@@ -161,6 +161,24 @@ func TestGateway_AuditRecordsAgentActorSubject(t *testing.T) {
 	}
 }
 
+func TestGateway_AuditRecordsInvalidRPCRequest(t *testing.T) {
+	upstream, _ := newFakeUpstreamServer()
+	t.Cleanup(upstream.Close)
+	gw := newHTTPTestGateway(t, upstream.URL)
+	rec := newFakeAuditRecorder()
+	gw.SetAuditRecorder(rec)
+
+	resp := doWithSession(gw, "jira", "", `{"jsonrpc":"2.0","id":1,"Method":"ping"}`)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400, body = %s", resp.Code, resp.Body.String())
+	}
+
+	got := rec.waitForCount(t, 1)[0]
+	if got.Action != "?:invalid_request" || got.Resource != "jira" || got.ActorHumanUsername != "test" {
+		t.Fatalf("record = %+v, want Action=?:invalid_request Resource=jira ActorHumanUsername=test", got)
+	}
+}
+
 func TestGateway_AuditRecordsPolicyDeniedInitialize(t *testing.T) {
 	upstream, _ := newFakeUpstreamServer()
 	t.Cleanup(func() { upstream.Close() })
