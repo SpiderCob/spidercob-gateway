@@ -237,6 +237,31 @@ func TestGateway_StdioNodeRoutesLikeHTTPNode(t *testing.T) {
 	}
 }
 
+func TestGateway_StdioInitializedNotification(t *testing.T) {
+	gw := newStdioTestGateway(t)
+	sessionID, _ := initialize(t, gw, "echo")
+
+	t.Run("notification", func(t *testing.T) {
+		rec := doWithSession(gw, "echo", sessionID, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+		if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+			t.Fatalf("got HTTP %d, body %q; want HTTP 202 and an empty body", rec.Code, rec.Body.String())
+		}
+	})
+
+	for _, id := range []string{`"request-id"`, "null"} {
+		t.Run("explicit ID "+id, func(t *testing.T) {
+			rec := doWithSession(gw, "echo", sessionID, `{"jsonrpc":"2.0","id":`+id+`,"method":"notifications/initialized"}`)
+			var resp struct {
+				ID    json.RawMessage
+				Error struct{ Code int }
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK || string(resp.ID) != id || resp.Error.Code != -32601 {
+				t.Fatalf("got HTTP %d, body %q; want HTTP 200 with JSON-RPC error -32601 for id %s", rec.Code, rec.Body.String(), id)
+			}
+		})
+	}
+}
+
 // TestGateway_StdioNodeResponseIsScanned proves stdio nodes don't bypass
 // the outbound DLP chain -- a real gap if left unscanned, since content
 // inspection is a core part of what the gateway is for, not an HTTP-only
