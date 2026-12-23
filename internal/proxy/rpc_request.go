@@ -73,13 +73,16 @@ func validateRPCKeys(dec *json.Decoder, scope rpcKeyScope) bool {
 			if err != nil || !ok {
 				return false
 			}
-			folded := foldRPCKey(key)
-			if _, duplicate := seen[folded]; duplicate {
+			comparisonKey := key
+			if scope != ordinaryKeys {
+				comparisonKey = foldRPCKey(key)
+			}
+			if _, duplicate := seen[comparisonKey]; duplicate {
 				return false
 			}
-			seen[folded] = struct{}{}
-			if key != folded && (scope == envelopeKeys && (folded == "method" || folded == "params") ||
-				scope == parameterKeys && (folded == "name" || folded == "arguments")) {
+			seen[comparisonKey] = struct{}{}
+			if key != comparisonKey && (scope == envelopeKeys && (comparisonKey == "method" || comparisonKey == "params") ||
+				scope == parameterKeys && (comparisonKey == "name" || comparisonKey == "arguments")) {
 				return false
 			}
 			childScope := ordinaryKeys
