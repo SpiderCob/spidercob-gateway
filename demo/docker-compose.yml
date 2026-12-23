@@ -1,5 +1,5 @@
 # One-command demos: the gateway in front of two deliberately bad MCP servers.
-#   docker compose -f demo/docker-compose.yml up -d --build
+#   See demo/README.md for setup.
 #   ./demo/try.sh            # a leak gets redacted
 #   ./demo/try-rugpull.sh    # a tool that changes behind your back gets blocked
 # Demo credentials only -- never use this config for anything real.
@@ -8,7 +8,14 @@ services:
     build:
       context: ..
       dockerfile: demo/Dockerfile
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - type: bind
+        source: ${DEMO_USERS_CSV:?Set DEMO_USERS_CSV as described in demo/README.md}
+        target: /users.csv
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on: [rugpull]
   rugpull:
     build:

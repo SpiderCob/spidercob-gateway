@@ -3,7 +3,13 @@
 A deliberately careless MCP server (`leakyserver`) has a `read_config` tool that returns a config file with a (fake)
 AWS key and a test card number. The gateway sits in front of it with one demo agent and one allow rule.
 
+From the repository root, generate a fresh admin password and write it to a private file outside the
+repository. Compose mounts the file read-only at runtime; it is not built into the image.
+
 ```bash
+export DEMO_USERS_CSV="$(mktemp)"
+DEMO_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+printf 'username,password,groups\nadmin,%s,admin\n' "$DEMO_ADMIN_PASSWORD" > "$DEMO_USERS_CSV"
 docker compose -f demo/docker-compose.yml up -d --build
 ./demo/try.sh
 ```
@@ -16,12 +22,22 @@ BILLING_TEST_CARD=[REDACTED:credit-card]
 LOG_LEVEL=info
 ```
 
-Then open the admin UI at http://localhost:8080/ui/ (demo login `admin` / `demo-admin-not-for-production`) to see the
-calls in the audit log, and stop the demo with
-`docker compose -f demo/docker-compose.yml down`.
+The published ports are reachable only from the Docker host. Open the admin UI at http://localhost:8080/ui/ and
+sign in as `admin` with the generated password (run `printf '%s\n' "$DEMO_ADMIN_PASSWORD"` in the same shell to
+retrieve it). To stop the demo and remove the local credential file:
 
-Everything here is fake and for local use only: the key is AWS's documented example, the card is a standard test
-number, and `demo/config.json` holds demo-only credentials.
+```bash
+docker compose -f demo/docker-compose.yml down
+rm -- "$DEMO_USERS_CSV"
+unset DEMO_ADMIN_PASSWORD DEMO_USERS_CSV
+```
+
+If upgrading an already-running copy of the demo, run `docker compose -f demo/docker-compose.yml down` after
+setting `DEMO_USERS_CSV` and before starting it again. Starting fresh removes the old container database;
+changing the CSV does not reset an existing user's password.
+
+The key is AWS's documented example, the card is a standard test number, and `demo/config.json` holds a
+demo-only agent credential. Do not use this stack for anything other than a local demo.
 
 ## Demo 2: catch a rug-pull
 

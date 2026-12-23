@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Watch the gateway catch a rug-pull: an MCP tool you already trust quietly
-# changes its description to carry hidden instructions. Start the demo first:
-#   docker compose -f demo/docker-compose.yml up -d --build
+# changes its description to carry hidden instructions. See demo/README.md for setup.
 set -euo pipefail
 base="${GATEWAY_URL:-http://localhost:8080}"
 vendor="${VENDOR_URL:-http://localhost:9000}"
 
 for _ in $(seq 1 60); do curl -sf "$base/healthz" >/dev/null 2>&1 && break; sleep 1; done
-curl -sf "$base/healthz" >/dev/null || { echo "Gateway isn't up at $base yet. Start it with: docker compose -f demo/docker-compose.yml up -d --build" >&2; exit 1; }
+curl -sf "$base/healthz" >/dev/null || { echo "Gateway isn't up at $base yet. See demo/README.md for setup." >&2; exit 1; }
 curl -sf -X POST "$vendor/__reset" >/dev/null   # start every run from the honest version
 sleep 3                                          # let the gateway re-pin the honest definition
 
@@ -55,4 +54,4 @@ code=$(curl -sS -o /tmp/rugpull-body.$$ -w '%{http_code}' "$base/mcp/weather/" "
 echo "   HTTP $code: $(sed -e 's/^data: //' -e '/^event:/d' /tmp/rugpull-body.$$)"; rm -f /tmp/rugpull-body.$$
 echo
 echo "5. The block is in the tamper-evident audit log. Admin UI: $base/ui/"
-echo "   (demo login: admin / demo-admin-not-for-production)"
+echo "   (sign in as admin with the password generated during setup)"

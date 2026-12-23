@@ -122,6 +122,11 @@ func TestGateway_PolicyDeniedToolCallRejectedWith403(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403, body = %s", rec.Code, rec.Body.String())
 	}
+	rec = doWithSessionAndToken(env.gw, "jira", sessionID, token,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","Params":{"name":"delete_issue","arguments":{}}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("noncanonical params key: status = %d, want 400", rec.Code)
+	}
 }
 
 func TestGateway_PolicyAllowedToolCallSucceedsEndToEnd(t *testing.T) {

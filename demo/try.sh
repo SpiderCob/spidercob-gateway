@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Calls the demo's leaky MCP tool through the gateway, the way an AI agent
-# would, and shows what the agent actually receives. Start the demo first:
-#   docker compose -f demo/docker-compose.yml up -d --build
+# would, and shows what the agent actually receives. See demo/README.md for setup.
 set -euo pipefail
 base="${GATEWAY_URL:-http://localhost:8080}"
 
 for _ in $(seq 1 60); do curl -sf "$base/healthz" >/dev/null 2>&1 && break; sleep 1; done
-curl -sf "$base/healthz" >/dev/null || { echo "Gateway isn't up at $base yet. Start it with: docker compose -f demo/docker-compose.yml up -d --build" >&2; exit 1; }
+curl -sf "$base/healthz" >/dev/null || { echo "Gateway isn't up at $base yet. See demo/README.md for setup." >&2; exit 1; }
 
 echo "1. The agent gets its own short-lived token (no shared API key)"
 token=$(curl -sS "$base/token" \
@@ -29,4 +28,4 @@ curl -sS "$base/mcp/leaky/" -H "Authorization: Bearer $token" -H "Mcp-Session-Id
   sed -E 's/.*"text":"([^"]*)".*/\1/' | sed 's/\\n/\n/g' | sed 's/^/   /'
 echo
 echo "4. Every call is in the tamper-evident audit log. Admin UI: $base/ui/"
-echo "   (demo login: admin / demo-admin-not-for-production)"
+echo "   (sign in as admin with the password generated during setup)"

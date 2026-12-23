@@ -19,6 +19,14 @@ import (
 	"github.com/sumeetgp/spidercob-gateway/internal/store"
 )
 
+func upstreamRPCMethod(body []byte) string {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	var method string
+	_ = json.Unmarshal(fields["method"], &method)
+	return method
+}
+
 // fakeAWSKeyHead/fakeAWSKeyTail are a fake AWS-access-key-shaped test
 // fixture, built from concatenated pieces rather than one contiguous
 // literal so this repo's own dlp-scan pre-commit hook doesn't flag it as
@@ -201,7 +209,7 @@ func TestGateway_SSEResponse_KeepsSessionActiveUntilStreamEnds(t *testing.T) {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		switch jsonRPCMethod(body) {
+		switch upstreamRPCMethod(body) {
 		case "initialize":
 			w.Header().Set("Mcp-Session-Id", "upstream-session")
 			w.Header().Set("Content-Type", "application/json")
@@ -282,7 +290,7 @@ func TestGateway_SSEResponse_DistinguishesEOFAndReadFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				if jsonRPCMethod(body) == "initialize" {
+				if upstreamRPCMethod(body) == "initialize" {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 					return
@@ -424,7 +432,7 @@ func TestGateway_UpstreamTimeoutStillBoundsHeadersAndBufferedBodies(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				if jsonRPCMethod(body) == "initialize" {
+				if upstreamRPCMethod(body) == "initialize" {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 					return
