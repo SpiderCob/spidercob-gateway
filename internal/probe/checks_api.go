@@ -58,11 +58,12 @@ func effectiveAPIRoutes(cfg Config, target *ResolvedTarget) []string {
 	if len(cfg.Routes) > 0 {
 		return cfg.Routes
 	}
-	if target != nil && target.URL != nil && target.URL.Path != "" {
+	if target != nil && target.URL != nil && target.URL.EscapedPath() != "" {
+		ep := target.URL.EscapedPath()
 		if target.URL.RawQuery != "" {
-			return []string{target.URL.Path + "?" + target.URL.RawQuery}
+			return []string{ep + "?" + target.URL.RawQuery}
 		}
-		return []string{target.URL.Path}
+		return []string{ep}
 	}
 	return []string{"/"}
 }
@@ -273,6 +274,13 @@ func checkAPICORSAndHeaders(ctx context.Context, client *SafeClient, target *Res
 	if err != nil {
 		if errors.Is(err, ErrRateLimitedAbort) {
 			return res, ErrRateLimitedAbort
+		}
+		if len(issues) > 0 {
+			issues = append(issues, fmt.Sprintf("header check skipped (%v)", err))
+			res.Status = StatusFail
+			res.Summary = strings.Join(issues, "; ")
+			res.EvidenceRedacted = corsRes.EvidenceRedacted
+			return res, nil
 		}
 		res.Status = StatusError
 		res.Summary = fmt.Sprintf("GET %s failed: %v", u, err)
