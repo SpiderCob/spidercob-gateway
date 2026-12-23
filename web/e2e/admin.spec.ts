@@ -1,0 +1,201 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+
+const username = 'e2e-admin'
+const password = 'local-ui-fixture'
+const actor = `${username} (admin)`
+
+async function signIn(page: Page, enteredPassword = password) {
+  await page.getByLabel('username').fill(username)
+  await page.getByLabel('password').fill(enteredPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
+async function openTab(page: Page, name: string) {
+  await page.getByRole('navigation').getByRole('button', { name, exact: true }).click()
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+}
+
+function rowWithCell(page: Page, name: string) {
+  return page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) })
+}
+
+test('local sign-in rejects a wrong password, persists across reload and logs out', async ({ page }) => {
+  await page.goto('/ui/')
+  const signInButton = page.getByRole('button', { name: 'Sign in', exact: true })
+  await expect(page.getByText('Sign in with a local admin account.')).toBeVisible()
+  await expect(signInButton).toBeDisabled()
+
+  await signIn(page, 'incorrect')
+  await expect(page.getByText('invalid username or password')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Log out' })).toHaveCount(0)
+
+  await signIn(page)
+  await expect(page.getByRole('banner')).toContainText(actor)
+  await page.reload()
+  await expect(page.getByRole('banner')).toContainText(actor)
+  await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await expect(signInButton).toBeVisible()
+  await page.reload()
+  await expect(signInButton).toBeVisible()
+})
+
+test.describe('signed-in admin', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/ui/')
+    await signIn(page)
+    await expect(page.getByRole('banner')).toContainText(actor)
+  })
+
+  for (const kind of ['agent', 'proxy'] as const) {
+    test(`creates, lists and revokes a ${kind}`, async ({ page }) => {
+      await openTab(page, kind === 'agent' ? 'Agents' : 'Proxies')
+      const name = `ui-${kind}-${randomUUID()}`
+      await page.getByPlaceholder(`new ${kind} name`).fill(name)
+      await page.getByRole('button', { name: `Create ${kind}` }).click()
+
+      const dismiss = page.getByRole('button', { name: "I've copied it, dismiss" })
+      const credentials = page.getByText(/client_id: .*secret: \S+/)
+      await expect(credentials).toBeVisible()
+      const row = rowWithCell(page, name)
+      await expect(row.getByRole('cell', { name: 'active', exact: true })).toBeVisible()
+      await dismiss.click()
+      await expect(credentials).toHaveCount(0)
+
+      await row.getByRole('button', { name: 'Revoke' }).click()
+      await expect(row.getByRole('cell', { name: /^revoked / })).toBeVisible()
+      await expect(row.getByRole('button', { name: 'Revoke' })).toHaveCount(0)
+    })
+  }
+
+  test('creates a group, manages membership and deletes it', async ({ page }) => {
+    await openTab(page, 'Groups')
+    const name = `ui-group-${randomUUID()}`
+    const groupName = page.getByPlaceholder('new group name')
+    const create = page.getByRole('button', { name: 'Create group' })
+    await groupName.fill(name)
+    await create.click()
+    const row = rowWithCell(page, name)
+    await expect(row).toBeVisible()
+
+    await groupName.fill(name)
+    await create.click()
+    await expect(page.getByText('group already exists')).toBeVisible()
+
+    await page.getByRole('combobox').filter({ has: page.getByRole('option', { name, exact: true }) }).selectOption(name)
+    const identifier = page.getByPlaceholder('username or client_id')
+    await identifier.fill(username)
+    await page.getByRole('button', { name: 'Add to group' }).click()
+    await expect(identifier).toHaveValue('')
+    await identifier.fill(username)
+    const removed = page.waitForResponse((response) =>
+      response.request().method() === 'DELETE' &&
+      new URL(response.url()).pathname === `/admin/groups/${name}/members/user/${username}`)
+    await page.getByRole('button', { name: 'Remove from group' }).click()
+    expect((await removed).status()).toBe(204)
+
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(row).toHaveCount(0)
+  })
+
+  test('saves a rule, inspects it in the matrix and confirms its removal', async ({ page }) => {
+    await openTab(page, 'Policies')
+    const matrix = page.getByRole('button', { name: 'Matrix', exact: true })
+    const save = page.getByRole('button', { name: 'Save policy set' })
+    const adminRow = page.getByRole('row').filter({
+      has: page.getByRole('rowheader', { name: 'admin', exact: true }),
+    })
+    await matrix.click()
+    await expect(page.getByRole('columnheader', { name: 'echo', exact: true })).toBeVisible()
+    await expect(adminRow.getByRole('cell', { name: '—', exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: 'List', exact: true }).click()
+    await page.getByRole('button', { name: 'Add rule' }).click()
+    const draft = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }) }).last()
+    const [group, node, methods] = [0, 1, 2].map((index) => draft.getByRole('textbox').nth(index))
+    await group.fill('admin')
+    await node.fill('echo')
+    await methods.fill('tools/list')
+    await save.click()
+
+    await matrix.click()
+    await adminRow.getByRole('cell', { name: 'partial', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'admin → echo' })).toBeVisible()
+    await expect(page.getByRole('listitem')).toContainText('allow — methods: tools/list, tools: all')
+    await page.getByRole('button', { name: 'Edit in list view' }).click()
+    const persisted = page.getByRole('row').filter({ has: page.locator('input[value="admin"]') })
+    await persisted.getByRole('button', { name: 'Remove' }).click()
+    await expect(page.getByText('1 existing rule(s) will be removed if you save now.')).toBeVisible()
+    page.once('dialog', (dialog) => dialog.accept())
+    await save.click()
+    await matrix.click()
+    await expect(adminRow.getByRole('cell', { name: 'partial', exact: true })).toHaveCount(0)
+    await expect(adminRow.getByRole('cell', { name: '—', exact: true })).toBeVisible()
+  })
+
+  test('registers, lists and deletes a node', async ({ page }) => {
+    await openTab(page, 'Nodes')
+    const name = `ui-node-${randomUUID()}`
+    await page.getByPlaceholder('node name').fill(name)
+    const register = page.getByRole('button', { name: 'Register node' })
+    await register.click()
+    await expect(page.getByText('streamable_http nodes need an upstream URL')).toBeVisible()
+    await page.getByRole('combobox').selectOption('stdio')
+    await page.getByPlaceholder('command', { exact: true }).fill('./echoserver')
+    await register.click()
+
+    const row = rowWithCell(page, name)
+    await expect(row.getByRole('cell', { name: 'stdio', exact: true })).toBeVisible()
+    await expect(row.getByRole('cell', { name: 'admin', exact: true })).toBeVisible()
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(row).toHaveCount(0)
+  })
+
+  test('lists and kills a real MCP session', async ({ page, request }) => {
+    await openTab(page, 'Sessions')
+    const empty = page.getByText('No sessions currently live.')
+    await expect(empty).toBeVisible()
+
+    const token = await request.post('/token', {
+      form: {
+        grant_type: 'client_credentials',
+        client_id: 'agt-ui-session',
+        client_secret: 'local-session-fixture',
+        resource: 'echo',
+      },
+    })
+    expect(token.status()).toBe(200)
+    const { access_token: accessToken } = await token.json()
+    const initialize = await request.post('/mcp/echo/', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      data: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    })
+    expect(initialize.status()).toBe(200)
+    const sessionId = initialize.headers()['mcp-session-id']
+    expect(sessionId).toBeTruthy()
+
+    await openTab(page, 'Agents')
+    await openTab(page, 'Sessions')
+    const row = rowWithCell(page, sessionId)
+    await expect(row.getByRole('cell', { name: 'echo', exact: true })).toBeVisible()
+    await expect(row.getByRole('cell', { name: 'agent:agt-ui-session', exact: true })).toBeVisible()
+    await row.getByRole('button', { name: 'Kill' }).click()
+    await expect(empty).toBeVisible()
+  })
+
+  test('shows an admin action and its actor and resource in Audit', async ({ page }) => {
+    await openTab(page, 'Groups')
+    const name = `ui-audit-${randomUUID()}`
+    await page.getByPlaceholder('new group name').fill(name)
+    await page.getByRole('button', { name: 'Create group' }).click()
+    await expect(rowWithCell(page, name)).toBeVisible()
+
+    await openTab(page, 'Audit')
+    const event = rowWithCell(page, name).filter({
+      has: page.getByRole('cell', { name: 'create_group', exact: true }),
+    })
+    await expect(event.getByRole('cell', { name: actor, exact: true })).toBeVisible()
+  })
+})

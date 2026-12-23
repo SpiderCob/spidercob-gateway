@@ -1,4 +1,23 @@
-# React + TypeScript + Vite
+# Admin UI
+
+## Browser end-to-end tests
+
+With Go and Node.js available, install the test dependencies and Chromium:
+
+```sh
+cd web
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+After setup, `make e2e-ui` runs the same suite from the repo root.
+Playwright builds the UI and Go gateway, starts the gateway in standalone
+admin mode on `127.0.0.1:18099`, and removes the temporary SQLite database
+when the run ends. Override the port with `GATEWAY_E2E_UI_PORT` if it's in
+use. The runner never connects to an existing gateway.
+
+## React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
