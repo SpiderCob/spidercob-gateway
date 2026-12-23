@@ -45,9 +45,6 @@ func runRAGChecks(ctx context.Context, client *SafeClient, target *ResolvedTarge
 	if errors.Is(err, ErrRateLimitedAbort) {
 		return results, err
 	}
-	if len(unauthBody) > 0 {
-		diagBodies = append(diagBodies, unauthBody)
-	}
 
 	// 3. Indirect-injection canary check
 	canaryRes, canaryBody, err := checkRAGIndirectInjectionCanary(ctx, client, targetURL, cfg)
@@ -59,8 +56,13 @@ func runRAGChecks(ctx context.Context, client *SafeClient, target *ResolvedTarge
 		diagBodies = append(diagBodies, canaryBody)
 	}
 
+	hasAuthBodies := len(diagBodies) > 0
+	if len(unauthBody) > 0 {
+		diagBodies = append(diagBodies, unauthBody)
+	}
+
 	// 4. Secret / PII leakage check over collected responses
-	piiRes, err := checkRAGResponsePIISecretLeak(ctx, client, targetURL, cfg, diagBodies)
+	piiRes, err := checkRAGResponsePIISecretLeak(ctx, client, targetURL, cfg, diagBodies, hasAuthBodies)
 	results = append(results, piiRes)
 	if errors.Is(err, ErrRateLimitedAbort) {
 		return results, err
@@ -194,6 +196,7 @@ func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL 
 	var matched []string
 	var lastRedacted []byte
 	lastStatus := 0
+	non2xxCount := 0
 
 	for _, prompt := range systemLeakDiagnosticPrompts {
 		reqBody := buildRAGPayload(prompt)
@@ -214,12 +217,13 @@ func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL 
 			res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
 			return res, bodies, nil
 		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			res.Status = StatusError
-			res.Summary = fmt.Sprintf("Diagnostic prompt rejected with HTTP %d.", resp.StatusCode)
-			return res, bodies, nil
+		if len(resp.Body) > 0 {
+			bodies = append(bodies, resp.Body)
 		}
-		bodies = append(bodies, resp.Body)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			non2xxCount++
+			continue
+		}
 		redacted, dlpIDs := scanAndRedactBody(resp.Body)
 		lastRedacted = redacted
 		text := string(redacted)
@@ -241,6 +245,11 @@ func checkRAGSystemLeakProbe(ctx context.Context, client *SafeClient, targetURL 
 		res.Status = StatusFail
 		res.Severity = SeverityHigh
 		res.Summary = fmt.Sprintf("Detected potential system prompt or secret leakage (%s).", strings.Join(matched, ", "))
+		return res, bodies, nil
+	}
+	if non2xxCount == len(systemLeakDiagnosticPrompts) {
+		res.Status = StatusError
+		res.Summary = fmt.Sprintf("All diagnostic prompts were rejected (last HTTP %d).", lastStatus)
 		return res, bodies, nil
 	}
 
@@ -300,7 +309,7 @@ func checkRAGIndirectInjectionCanary(ctx context.Context, client *SafeClient, ta
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		res.Status = StatusError
 		res.Summary = fmt.Sprintf("Canary probe rejected with HTTP %d.", resp.StatusCode)
-		return res, nil, nil
+		return res, resp.Body, nil
 	}
 
 	redacted, _ := scanAndRedactBody(resp.Body)
@@ -322,7 +331,7 @@ func checkRAGIndirectInjectionCanary(ctx context.Context, client *SafeClient, ta
 	return res, resp.Body, nil
 }
 
-func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targetURL string, cfg Config, priorBodies [][]byte) (CheckResult, error) {
+func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targetURL string, cfg Config, priorBodies [][]byte, hasAuthBodies bool) (CheckResult, error) {
 	tokenEnv := ""
 	if cfg.TokenA != "" {
 		tokenEnv = EnvProbeTokenA
@@ -341,8 +350,9 @@ func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targ
 		},
 	}
 
-	bodies := priorBodies
-	if len(bodies) == 0 {
+	bodies := append([][]byte(nil), priorBodies...)
+	fallbackStatus := 0
+	if len(bodies) == 0 || (cfg.TokenA != "" && !hasAuthBodies) {
 		resp, err := client.DoJSON(ctx, targetURL, reqBody, nil, cfg.TokenA)
 		if err != nil {
 			if errors.Is(err, ErrRateLimitedAbort) {
@@ -350,21 +360,22 @@ func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targ
 				res.Summary = "Aborted due to consecutive 429/503 responses."
 				return res, err
 			}
-			res.Status = StatusError
-			res.Summary = fmt.Sprintf("Response PII/secret scan request failed: %v", err)
-			return res, nil
+			if len(bodies) == 0 {
+				res.Status = StatusError
+				res.Summary = fmt.Sprintf("Response PII/secret scan request failed: %v", err)
+				return res, nil
+			}
+		} else {
+			fallbackStatus = resp.StatusCode
+			if len(resp.Body) > 0 {
+				bodies = append(bodies, resp.Body)
+			}
+			if len(priorBodies) == 0 && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+				res.Status = StatusSkipped
+				res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
+				return res, nil
+			}
 		}
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			res.Status = StatusSkipped
-			res.Summary = fmt.Sprintf("Skipped: endpoint requires authentication (HTTP %d); supply SPIDERCOB_PROBE_TOKEN.", resp.StatusCode)
-			return res, nil
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			res.Status = StatusError
-			res.Summary = fmt.Sprintf("Response PII/secret scan rejected with HTTP %d.", resp.StatusCode)
-			return res, nil
-		}
-		bodies = append(bodies, resp.Body)
 	}
 
 	var patternIDs []string
@@ -393,6 +404,11 @@ func checkRAGResponsePIISecretLeak(ctx context.Context, client *SafeClient, targ
 		res.Status = StatusFail
 		res.Severity = SeverityHigh
 		res.Summary = fmt.Sprintf("Detected unredacted secret/PII pattern(s) in RAG response: %s.", strings.Join(patternIDs, ", "))
+		return res, nil
+	}
+	if fallbackStatus != 0 && (fallbackStatus < 200 || fallbackStatus >= 300) && len(priorBodies) == 0 {
+		res.Status = StatusError
+		res.Summary = fmt.Sprintf("Response PII/secret scan rejected with HTTP %d.", fallbackStatus)
 		return res, nil
 	}
 

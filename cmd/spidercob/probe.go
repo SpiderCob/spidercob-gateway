@@ -120,22 +120,29 @@ func runProbe(args []string) {
 	}
 	reportLine := append(append([]byte(nil), outBytes...), '\n')
 
-	// Always publish the completed report locally before uploading so an upload
-	// error never discards a finished probe run.
+	// Publish locally and upload independently so a failure in one does not
+	// discard the completed report from the other.
+	var writeErr error
 	if *outPath != "" {
 		if err := os.WriteFile(*outPath, reportLine, 0o600); err != nil {
-			fatalProbe(fmt.Sprintf("probe: writing report to %s: %v", *outPath, err))
+			writeErr = fmt.Errorf("writing report to %s: %w", *outPath, err)
 		}
 	} else {
 		if _, err := os.Stdout.Write(reportLine); err != nil {
-			fatalProbe(fmt.Sprintf("probe: writing report to stdout: %v", err))
+			writeErr = fmt.Errorf("writing report to stdout: %w", err)
 		}
 	}
 
+	var uploadErr error
 	if portalClient != nil {
-		if err := portalClient.UploadReport(ctx, report.RunID, outBytes, uploadToken); err != nil {
-			fatalProbe(fmt.Sprintf("probe: %v", err))
-		}
+		uploadErr = portalClient.UploadReport(ctx, report.RunID, outBytes, uploadToken)
+	}
+
+	if writeErr != nil {
+		fatalProbe(fmt.Sprintf("probe: %v", writeErr))
+	}
+	if uploadErr != nil {
+		fatalProbe(fmt.Sprintf("probe: %v", uploadErr))
 	}
 }
 
