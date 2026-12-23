@@ -131,7 +131,8 @@ func newSSEUpstreamServer(t *testing.T, chunks [][]byte, delay time.Duration) *h
 func newSSETestGateway(t *testing.T, upstreamURL string) *Gateway {
 	t.Helper()
 	cfg := &config.Config{
-		Listen: ":0",
+		Listen:                    ":0",
+		IdleSessionTimeoutSeconds: 60,
 		Nodes: []config.Node{
 			{Name: "streamy", Transport: config.TransportStreamableHTTP, UpstreamURL: upstreamURL},
 		},
@@ -188,6 +189,85 @@ func TestGateway_SSEResponse_DeliversResultBeyondUpstreamTimeout(t *testing.T) {
 	rec := doWithSession(gw, "streamy", sessionID, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow_tool"}}`)
 	if rec.Code != http.StatusOK || rec.Body.String() != ": working\n\n"+result {
 		t.Fatalf("HTTP %d body = %q; want HTTP 200 with delayed JSON-RPC result %q", rec.Code, rec.Body.String(), result)
+	}
+}
+
+func TestGateway_SSEResponse_KeepsSessionActiveUntilStreamEnds(t *testing.T) {
+	const result = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}\n\n"
+	finish := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		switch jsonRPCMethod(body) {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "upstream-session")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+		case "tools/list":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":3,"result":{"tools":[]}}`)
+		case "tools/call":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-finish:
+				_, _ = io.WriteString(w, result)
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gw := newSSETestGateway(t, upstream.URL)
+	sessionID, _ := initialize(t, gw, "streamy")
+	sess, ok := gw.sessions.get(sessionID)
+	if !ok {
+		t.Fatal("initialized session not found")
+	}
+	downstream := httptest.NewServer(gw)
+	t.Cleanup(downstream.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, downstream.URL+"/mcp/streamy/", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow_tool"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorize(req)
+	req.Header.Set("Mcp-Session-Id", sessionID)
+	resp, err := downstream.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	expireIdleClock := func() {
+		sess.mu.Lock()
+		sess.lastActive = time.Now().Add(-gw.sessions.idleTimeout)
+		sess.mu.Unlock()
+	}
+	expireIdleClock()
+	gw.sessions.reapIdle(ctx)
+	if _, ok := gw.sessions.get(sessionID); !ok {
+		t.Fatal("reaper removed the session while its SSE response was still open")
+	}
+
+	close(finish)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(body) != result {
+		t.Fatalf("HTTP %d body = %q, error = %v; want HTTP 200 with final result %q", resp.StatusCode, body, err, result)
+	}
+	gw.sessions.reapIdle(ctx)
+	const listRequest = `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`
+	if rec := doWithSession(gw, "streamy", sessionID, listRequest); rec.Code != http.StatusOK {
+		t.Fatalf("request after stream ended: HTTP %d, body = %s", rec.Code, rec.Body)
+	}
+
+	expireIdleClock()
+	gw.sessions.reapIdle(ctx)
+	if rec := doWithSession(gw, "streamy", sessionID, listRequest); rec.Code != http.StatusNotFound {
+		t.Fatalf("request after idle timeout: HTTP %d, want 404", rec.Code)
 	}
 }
 

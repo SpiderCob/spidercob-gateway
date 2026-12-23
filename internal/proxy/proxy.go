@@ -474,7 +474,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONRPCError(sr, body, "session's upstream connection is no longer available; re-initialize")
 		return
 	}
-	sess.touch()
 	g.enqueueAudit(claims, rpcMethod+":allowed", auditResource(nodeName, toolName))
 	g.forward(sr, r, sess, false, rpcMethod, toolName, body, decision.BlockOnScanFlag)
 }
@@ -639,6 +638,12 @@ func (g *Gateway) newUpstream(ctx context.Context, nc *nodeConfig) (sessionUpstr
 // redaction applied, silently reopening exactly what that filtering
 // exists to close.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, sess *mcpSession, newSession bool, rpcMethod, toolName string, body []byte, blockOnScanFlag bool) {
+	if !sess.acquire() {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	defer sess.release()
+
 	streamer, ok := sess.upstream.(streamingRoundTripper)
 	if !ok {
 		buf := newBufferedResponseWriter(g.maxBufferedResponseBytes)
