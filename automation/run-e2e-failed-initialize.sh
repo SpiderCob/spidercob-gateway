@@ -27,7 +27,9 @@ if [[ "$curl_status" != 7 ]]; then
 fi
 
 (cd "$repo_root" && go build -o "$work_dir/spidercob" ./cmd/spidercob)
-printf 'username,password,groups\nalice,test-admin-password,admin\n' >"$work_dir/seed_users.csv"
+admin_password=$(openssl rand -hex 24)
+client_secret=$(openssl rand -hex 24)
+printf 'username,password,groups\nalice,%s,admin\n' "$admin_password" >"$work_dir/seed_users.csv"
 cat >"$work_dir/config.json" <<EOF
 {
   "listen": "127.0.0.1:${port}",
@@ -40,7 +42,7 @@ cat >"$work_dir/config.json" <<EOF
     {"name": "offline", "transport": "streamable_http", "upstream_url": "http://127.0.0.1:${upstream_port}/"}
   ],
   "seed_agents": [
-    {"client_id": "agt-caller", "client_secret": "test-caller-secret", "name": "session-caller"}
+    {"client_id": "agt-caller", "client_secret": "${client_secret}", "name": "session-caller"}
   ]
 }
 EOF
@@ -59,10 +61,10 @@ if ! kill -0 "$gw_pid" || ! curl -sf "${base}/healthz" >/dev/null; then
 fi
 
 cookie_jar="$work_dir/cookies.txt"
-curl -fsS -o /dev/null -c "$cookie_jar" "${base}/admin/ui/session" \
-	-d '{"username":"alice","password":"test-admin-password"}'
-token=$(curl -fsS "${base}/token" \
-	-d 'grant_type=client_credentials&client_id=agt-caller&client_secret=test-caller-secret&resource=offline' \
+printf '{"username":"alice","password":"%s"}' "$admin_password" \
+	| curl -fsS -o /dev/null -c "$cookie_jar" "${base}/admin/ui/session" --data-binary @-
+token=$(printf 'grant_type=client_credentials&client_id=agt-caller&client_secret=%s&resource=offline' "$client_secret" \
+	| curl -fsS "${base}/token" --data-binary @- \
 	| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
 test -n "$token"
 
