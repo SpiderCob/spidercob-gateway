@@ -3,10 +3,10 @@ package policy
 import (
 	"context"
 	"errors"
-	"github.com/sumeetgp/spidercob-gateway/internal/principal"
+	"github.com/SpiderCob/spidercob-gateway/internal/principal"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // Evaluator is the real, store-backed Engine (issue #7) -- replaces

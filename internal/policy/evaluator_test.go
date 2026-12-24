@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func newTestEvaluator(t *testing.T) (*Evaluator, store.Store) {

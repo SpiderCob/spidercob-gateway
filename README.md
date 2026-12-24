@@ -73,6 +73,45 @@ Then point your MCP client at `http://localhost:8080/mcp/<node-name>` with `Auth
 
 No Docker? `make run` builds the admin UI and runs the gateway with your local Go toolchain (Go and Node.js needed).
 
+## Run a read-only security probe
+
+`spidercob probe` checks HTTP(S) hosts and web APIs you own or are authorized to test.
+It writes a redacted JSON report to stdout, or to a file with `--out PATH`.
+
+```bash
+go install github.com/SpiderCob/spidercob-gateway/cmd/spidercob@latest
+spidercob probe --help
+spidercob probe --target https://api.example.com --type host --fail-on high
+```
+
+- `--target URL` is required. `--type` selects `host` (the default), `web_api`,
+  `mcp_server`, or `rag_endpoint`.
+- For `web_api`, repeat `--route /path` to declare protected routes. Without these,
+  the unauthenticated-access and method-override checks are skipped.
+- To opt in to cross-account reads, declare each object route with
+  `--object-route /path` and supply two test-account bearer tokens via
+  `SPIDERCOB_PROBE_TOKEN` and `SPIDERCOB_PROBE_TOKEN_B`. The cross-account check is
+  skipped without both tokens and an object route; it never uses `--route` as a fallback.
+- `--env prod` (default) caps `--rate-limit` at 2 requests/second; staging
+  caps it at 10. `--timeout`, `--max-duration` and `--max-body-bytes` bound the run.
+  `--local` permits loopback for local testing; private IPs are blocked by default.
+  See `spidercob probe --help` for all flags and defaults.
+- `--fail-on` sets the minimum severity for a failing check to affect the exit code:
+  `info`, `low`, `medium`, `high` (default), `critical`, or `none`.
+  `none` disables only findings-based exits, not reachability or TLS errors.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | No failing check met the threshold and there was no fatal run error. |
+| 1 | At least one check failed at or above the threshold. |
+| 2 | Invalid input or fatal local error (for example, writing the report failed). |
+| 3 | Target unreachable. |
+| 4 | TLS verification or handshake failed. |
+
+The JSON report is still written for exits 1, 3 and 4. Check its top-level
+`status` to distinguish a completed run from a rate-limited partial report
+(`aborted_rate_limited`) or a failed run (`failed`).
+
 ## Use it with Claude Code, Claude Desktop or Cursor
 
 Interactive clients shouldn't have to juggle expiring tokens. `spidercob connect` runs a small local sidecar that

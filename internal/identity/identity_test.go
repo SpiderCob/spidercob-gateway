@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func newTestService(t *testing.T) *Service {

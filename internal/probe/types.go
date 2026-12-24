@@ -138,6 +138,7 @@ type Report struct {
 	CompletedAt     time.Time     `json:"completed_at"`
 	SummaryCounts   SummaryCounts `json:"summary_counts"`
 	Results         []CheckResult `json:"results"`
+	runExitCode     int
 }
 
 func generateRunID() string {

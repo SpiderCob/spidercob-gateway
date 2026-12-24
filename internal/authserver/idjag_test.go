@@ -15,7 +15,7 @@ import (
 	"github.com/MicahParks/jwkset"
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/idptrust"
+	"github.com/SpiderCob/spidercob-gateway/internal/idptrust"
 )
 
 // fakeIdP is a real, minimal RS256-signing external IdP for these tests --

@@ -56,6 +56,10 @@ func runHostChecks(ctx context.Context, client *SafeClient, target *ResolvedTarg
 		res, err := fn(ctx, client, target, cfg)
 		if errors.Is(err, ErrRateLimitedAbort) {
 			if res.CheckID != "" {
+				if res.Status == "" {
+					res.Status = StatusSkipped
+					res.Summary = "Check interrupted by rate-limit abort."
+				}
 				results = append(results, res)
 			}
 			return results, ErrRateLimitedAbort
@@ -111,6 +115,7 @@ func checkHostTLSCertificate(ctx context.Context, client *SafeClient, target *Re
 		state = tlsConn.ConnectionState()
 		_ = tlsConn.Close()
 	} else {
+		client.tlsFailed.Store(true)
 		_ = tlsConn.Close()
 		// Probe once more with verification disabled only to collect cert metadata for the failure report.
 		rawConn2, err2 := (&net.Dialer{Timeout: cfg.RequestTimeout}).DialContext(dialCtx, "tcp", pinnedAddr)

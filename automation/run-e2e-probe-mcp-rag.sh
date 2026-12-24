@@ -215,7 +215,7 @@ done
 
 echo "==> 1. MCP server probe (read-only initialize/tools/list + token redaction)"
 mcp_out="$(SPIDERCOB_PROBE_TOKEN="$mcp_tok" "$work_dir/spidercob" probe \
-	-target "${fixture_base}/mcp" -type mcp_server -env staging -rate-limit 10 -local)"
+	-target "${fixture_base}/mcp" -type mcp_server -env staging -rate-limit 10 -local --fail-on none)"
 check_contains "MCP report includes mcp.auth.unauthenticated_initialize" "$mcp_out" '"mcp.auth.unauthenticated_initialize"'
 check_contains "MCP report includes mcp.origin.validation" "$mcp_out" '"mcp.origin.validation"'
 check_contains "MCP report includes mcp.tools.poisoning_scan" "$mcp_out" '"mcp.tools.poisoning_scan"'
@@ -224,10 +224,12 @@ check_contains "MCP report includes mcp.tools.overbroad_schema" "$mcp_out" '"mcp
 check_not_contains "MCP probe token redacted from output" "$mcp_out" "$mcp_tok"
 
 echo "==> 2. RAG endpoint probe + --upload (redacted report ingestion)"
+rag_rc=0
 rag_out="$(SPIDERCOB_PROBE_TOKEN="$rag_tok" SPIDERCOB_API_KEY="$portal_key" \
 	"$work_dir/spidercob" probe \
 	-target "${fixture_base}/rag" -type rag_endpoint -env staging -rate-limit 10 -local \
-	-upload -portal-url "${fixture_base}" -target-id "tgt-verified")"
+	-upload -portal-url "${fixture_base}" -target-id "tgt-verified")" || rag_rc=$?
+check "RAG probe exits 1 when results meet the threshold" "$rag_rc" "1"
 check_contains "RAG report includes run_id from portal" "$rag_out" '"run-e2e-99"'
 check_contains "RAG report includes rag.response.pii_secret_leak" "$rag_out" '"rag.response.pii_secret_leak"'
 check_not_contains "RAG probe token redacted from output" "$rag_out" "$rag_tok"

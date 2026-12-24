@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/metrics"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func upstreamRPCMethod(body []byte) string {

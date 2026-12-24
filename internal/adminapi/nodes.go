@@ -1,6 +1,6 @@
 package adminapi
 
-import "github.com/sumeetgp/spidercob-gateway/internal/config"
+import "github.com/SpiderCob/spidercob-gateway/internal/config"
 
 // NodeRegistrar is what adminapi needs to apply a node registration or
 // removal live, on an already-running gateway (issue #57, hot-reload) --

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
 )
 
 func TestGateway_SchemaValidCallSucceeds(t *testing.T) {

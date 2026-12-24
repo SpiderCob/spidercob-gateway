@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver, no cgo
 )
 

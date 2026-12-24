@@ -7,7 +7,8 @@
 #   3. Cross-host redirect refusal (redirect target never hit)
 #   4. SSRF / private-IP / loopback blocking without --local / --allow-private-ip
 #   5. Token redaction (SPIDERCOB_PROBE_TOKEN / SPIDERCOB_PROBE_TOKEN_B stripped from stdout JSON & curl PoCs)
-#   6. Clean abort on 3 consecutive 429 responses (status: "aborted_rate_limited")
+#   6. Clean abort on 3 consecutive 429 responses with no empty check status
+#   7. CLI discoverability, route opt-in and distinct exit codes for findings, reachability and TLS
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,16 +69,22 @@ echo "==> building the real spidercob binary"
 (cd "$repo_root" && go build -o "$work_dir/spidercob" ./cmd/spidercob)
 
 echo "==> starting local fixture HTTP servers on :${fixture_port} and :${redir_port}"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+	-keyout "$work_dir/tls.key" -out "$work_dir/tls.crt" >/dev/null 2>&1
 cat >"$work_dir/fixture.py" <<'PYEOF'
 import http.server
 import json
+import pathlib
+import socket
+import ssl
 import sys
 import threading
 import time
 
 fixture_port = int(sys.argv[1])
 redir_port = int(sys.argv[2])
-state_file = sys.argv[3]
+directory = pathlib.Path(sys.argv[3])
+state_file = directory / "state.json"
 
 state = {"audit_headers": [], "redir_hits": 0}
 lock = threading.Lock()
@@ -141,6 +148,12 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"rate limited")
             return
+        if self.path == "/public":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"public":true}')
+            return
         if self.path.startswith("/api/"):
             self.send_header_common = True
             auth = self.headers.get("Authorization", "")
@@ -182,12 +195,19 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
 save_state()
 s1 = http.server.ThreadingHTTPServer(("127.0.0.1", fixture_port), FixtureHandler)
 s2 = http.server.ThreadingHTTPServer(("127.0.0.1", redir_port), RedirHandler)
-t = threading.Thread(target=s2.serve_forever, daemon=True)
-t.start()
+tls_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls_context.load_cert_chain(directory / "tls.crt", directory / "tls.key")
+tls_server.socket = tls_context.wrap_socket(tls_server.socket, server_side=True)
+refused = socket.socket()
+refused.bind(("127.0.0.1", 0))  # Reserve a port without listening on it.
+(directory / "ports").write_text(f"{tls_server.server_port} {refused.getsockname()[1]}\n")
+for server in (s2, tls_server):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 s1.serve_forever()
 PYEOF
 
-python3 "$work_dir/fixture.py" "$fixture_port" "$redir_port" "$work_dir/state.json" &
+python3 "$work_dir/fixture.py" "$fixture_port" "$redir_port" "$work_dir" &
 fixture_pid=$!
 
 for _ in $(seq 1 30); do
@@ -196,6 +216,7 @@ for _ in $(seq 1 30); do
 	fi
 	sleep 0.1
 done
+read -r tls_port refused_port <"$work_dir/ports"
 
 echo "==> 1. SSRF / private-IP & loopback blocking without --local / --allow-private-ip"
 if "$work_dir/spidercob" probe -target "http://169.254.169.254/latest/meta-data/" >/dev/null 2>&1; then
@@ -238,6 +259,51 @@ check_contains "timeout probe records error status on slow endpoint" "$timeout_o
 echo "==> 6. Clean abort on 3 consecutive 429 responses"
 rl_out="$("$work_dir/spidercob" probe -target "${fixture_base}/ratelimit" -type host -env staging -rate-limit 10 -local -run-id e2e-429-1)"
 check_contains "429 probe aborts cleanly with aborted_rate_limited" "$rl_out" '"status": "aborted_rate_limited"'
+rl_statuses_valid="$(python3 -c 'import json, sys; results = json.load(sys.stdin)["results"]; print(bool(results) and all(r["status"] in {"pass", "fail", "unverified", "skipped", "error"} for r in results))' <<<"$rl_out")"
+check "429 probe records valid status for every result" "$rl_statuses_valid" "True"
+
+echo "==> 7. Probe help, route opt-in and exit codes"
+check_contains "global help lists probe" "$("$work_dir/spidercob" --help)" '  probe '
+
+check_status() {
+	python3 -c 'import json, sys; print(next(r["status"] for r in json.load(sys.stdin)["results"] if r["check_id"] == sys.argv[1]))' "$1"
+}
+
+probe_public() {
+	SPIDERCOB_PROBE_TOKEN="fixture-a" SPIDERCOB_PROBE_TOKEN_B="fixture-b" \
+		"$work_dir/spidercob" probe -target "${fixture_base}/public" -type web_api -env staging -rate-limit 10 -local "$@"
+}
+
+default_exit=0
+public_out="$(probe_public -route /public)" || default_exit=$?
+check "default threshold exits 1 for a high finding" "$default_exit" "1"
+check "public -route does not enable cross-account read" "$(check_status api.authz.cross_account_read <<<"$public_out")" "skipped"
+critical_exit=0
+probe_public -route /public --fail-on critical >/dev/null || critical_exit=$?
+check "critical threshold ignores high findings" "$critical_exit" "0"
+high_exit=0
+probe_public -route /public --fail-on high -out "$work_dir/findings.json" || high_exit=$?
+check "explicit high threshold exits 1 after writing -out" "$high_exit" "1"
+check "findings report is available in -out" "$(check_status api.auth.unauthenticated_access <"$work_dir/findings.json")" "fail"
+
+no_routes_out="$(probe_public --fail-on none)"
+check "no -route skips unauthenticated access check" "$(check_status api.auth.unauthenticated_access <<<"$no_routes_out")" "skipped"
+check "no -route skips method override check" "$(check_status api.auth.method_override <<<"$no_routes_out")" "skipped"
+check "no -object-route skips cross-account read check" "$(check_status api.authz.cross_account_read <<<"$no_routes_out")" "skipped"
+
+invalid_exit=0
+probe_public --fail-on typo >/dev/null 2>&1 || invalid_exit=$?
+check "invalid fail-on threshold exits 2" "$invalid_exit" "2"
+
+unreachable_exit=0
+unreachable_out="$("$work_dir/spidercob" probe -target "http://127.0.0.1:$refused_port" -env staging -rate-limit 10 -local --fail-on none)" || unreachable_exit=$?
+check "unreachable target exits 3 even with fail-on none" "$unreachable_exit" "3"
+check "unreachable run status is failed" "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' <<<"$unreachable_out")" "failed"
+
+tls_exit=0
+tls_out="$("$work_dir/spidercob" probe -target "https://127.0.0.1:$tls_port" -type web_api -env staging -rate-limit 10 -local --fail-on none)" || tls_exit=$?
+check "untrusted TLS exits 4 even with fail-on none" "$tls_exit" "4"
+check "bad TLS run status is failed" "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])' <<<"$tls_out")" "failed"
 
 echo
 echo "e2e-probe summary: ${pass} passed, ${fail} failed"

@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func main() {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // grantPolicy is a small test helper: creates a group (or reuses one of

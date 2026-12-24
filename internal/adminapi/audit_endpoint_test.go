@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func seedAuditRecords(t *testing.T, s store.Store, n int) {

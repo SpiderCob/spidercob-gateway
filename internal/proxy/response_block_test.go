@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/scan"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/scan"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // blockingFakeScanner is a minimal scan.Scanner whose ScanResponse

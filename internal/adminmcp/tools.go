@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // textResult wraps v (any JSON-marshalable value) as a single text

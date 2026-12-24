@@ -1,4 +1,4 @@
-module github.com/sumeetgp/spidercob-gateway
+module github.com/SpiderCob/spidercob-gateway
 
 go 1.27.5
 

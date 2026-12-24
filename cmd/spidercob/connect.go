@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/connect"
+	"github.com/SpiderCob/spidercob-gateway/internal/connect"
 )
 
 // multiFlag implements flag.Value for a repeatable -node flag (issue

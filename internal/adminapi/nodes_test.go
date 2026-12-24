@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/identity"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
-	"github.com/sumeetgp/spidercob-gateway/internal/uisession"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/identity"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/uisession"
 )
 
 // fakeNodeRegistrar records every AddNode/RemoveNode call it receives --

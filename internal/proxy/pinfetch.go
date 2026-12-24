@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
 )
 
 // FetchToolsForPin implements pin.Fetcher against this Gateway's own node

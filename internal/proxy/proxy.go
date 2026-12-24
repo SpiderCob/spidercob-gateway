@@ -24,13 +24,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/proxy/stdioadapter"
-	"github.com/sumeetgp/spidercob-gateway/internal/scan"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/metrics"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/proxy/stdioadapter"
+	"github.com/SpiderCob/spidercob-gateway/internal/scan"
 )
 
 const maxBodyBytes = 10 << 20 // 10 MiB cap, part of the inbound sanitization story
