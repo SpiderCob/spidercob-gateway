@@ -95,6 +95,11 @@ rather than a cryptic "command not found."
   store-visible effects via the same API afterward. Not part of
   `make ci-interop` — no Docker needed, runs in `make ci`.
 
+- **`run-e2e-policy-restart.sh`** — starts and restarts the real gateway
+  with the same SQLite database and verifies that admin-created, edited,
+  and cleared policy sets persist. Also verifies that config still seeds
+  fresh databases and applies on restart before any successful admin write.
+
 - **`run-e2e-proxies.sh`** — issue #63's `proxy` principal type (Phase 1
   of the self-hosted fleet control plane, design.md §10), against the
   real compiled binary, reusing the same `fakespidersnoop` fixture and

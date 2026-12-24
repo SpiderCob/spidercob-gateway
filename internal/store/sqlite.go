@@ -513,11 +513,16 @@ func (s *SQLiteStore) LoadRevocations(ctx context.Context) ([]Revocation, error)
 	return revs, rows.Err()
 }
 
-// ReplacePolicies runs inside one transaction: delete every existing
-// policy row, then insert the given set. Config is the sole source of
-// policy truth in this phase -- see the Store interface's doc comment for
-// why full replacement, not diffing, is the right idempotency strategy
-// here specifically (unlike identity data).
+const adminPoliciesQuery = `SELECT EXISTS (SELECT 1 FROM admin_policy_state)`
+
+// PoliciesManagedByAdmin reports whether an admin has taken ownership of
+// the policy set, including a deliberately empty set.
+func (s *SQLiteStore) PoliciesManagedByAdmin(ctx context.Context) (bool, error) {
+	var managed bool
+	err := s.db.QueryRowContext(ctx, adminPoliciesQuery).Scan(&managed)
+	return managed, err
+}
+
 func (s *SQLiteStore) ReplacePolicies(ctx context.Context, policies []NewPolicy) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -525,6 +530,41 @@ func (s *SQLiteStore) ReplacePolicies(ctx context.Context, policies []NewPolicy)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.ExecContext(ctx, `INSERT INTO admin_policy_state (id) VALUES (1) ON CONFLICT DO NOTHING`); err != nil {
+		return fmt.Errorf("mark policies as admin-managed: %w", err)
+	}
+	if err := replacePolicyRows(ctx, tx, policies); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ReplaceConfigPolicies applies the startup config only while config is
+// authoritative. The check and replacement use the same transaction.
+func (s *SQLiteStore) ReplaceConfigPolicies(ctx context.Context, policies []NewPolicy) (applied bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var managed bool
+	if err := tx.QueryRowContext(ctx, adminPoliciesQuery).Scan(&managed); err != nil {
+		return false, fmt.Errorf("check if policies are admin-managed: %w", err)
+	}
+	if managed {
+		return false, nil
+	}
+	if err := replacePolicyRows(ctx, tx, policies); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func replacePolicyRows(ctx context.Context, tx *sql.Tx, policies []NewPolicy) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM policies`); err != nil {
 		return fmt.Errorf("clear policies: %w", err)
 	}
@@ -546,7 +586,7 @@ func (s *SQLiteStore) ReplacePolicies(ctx context.Context, policies []NewPolicy)
 			return fmt.Errorf("insert policy for group %d node %q: %w", p.GroupID, p.Node, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 const policyColumns = `id, group_id, node, rule_type, methods, tools, rate_limit_max_calls, rate_limit_window_seconds, block_on_scan_flag, created_at`

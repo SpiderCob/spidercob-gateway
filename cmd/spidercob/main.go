@@ -207,6 +207,45 @@ func getOrCreateGroup(db store.Store, name string) (store.Group, error) {
 	return db.GetGroupByName(context.Background(), name)
 }
 
+func applyPolicyConfig(ctx context.Context, db *store.SQLiteStore, policies []config.PolicyRule) error {
+	managed, err := db.PoliciesManagedByAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	if managed {
+		slog.Info("using admin-managed policies from store")
+		return nil
+	}
+
+	newPolicies := make([]store.NewPolicy, 0, len(policies))
+	for _, p := range policies {
+		g, err := getOrCreateGroup(db, p.Group)
+		if err != nil {
+			return fmt.Errorf("resolve policy group %q: %w", p.Group, err)
+		}
+		newPolicies = append(newPolicies, store.NewPolicy{
+			GroupID:                g.ID,
+			Node:                   p.Node,
+			RuleType:               store.PolicyRuleType(p.RuleType),
+			Methods:                p.Methods,
+			Tools:                  p.Tools,
+			RateLimitMaxCalls:      p.RateLimitMaxCalls,
+			RateLimitWindowSeconds: p.RateLimitWindowSeconds,
+			BlockOnScanFlag:        p.BlockOnScanFlag,
+		})
+	}
+	applied, err := db.ReplaceConfigPolicies(ctx, newPolicies)
+	if err != nil {
+		return err
+	}
+	if applied {
+		slog.Info("policy config applied", "rules", len(newPolicies))
+	} else {
+		slog.Info("using admin-managed policies from store")
+	}
+	return nil
+}
+
 // configNodeToStoreNode converts a config.json-declared node into the
 // store.Node shape UpsertConfigNode accepts -- Source is left unset here,
 // UpsertConfigNode always sets it to store.NodeSourceConfig itself
@@ -377,34 +416,10 @@ func main() {
 		}
 	}
 
-	// Policy config is the sole source of policy truth in this phase (no
-	// admin API exists yet, issue #7) -- fully replaces whatever's in the
-	// store on every startup, unlike identity data. See
-	// store.Store.ReplacePolicies's doc comment for why that's the right
-	// idempotency strategy here specifically.
-	newPolicies := make([]store.NewPolicy, 0, len(cfg.Policies))
-	for _, p := range cfg.Policies {
-		g, err := getOrCreateGroup(db, p.Group)
-		if err != nil {
-			slog.Error("failed to resolve policy group", "group", p.Group, "err", err)
-			os.Exit(1)
-		}
-		newPolicies = append(newPolicies, store.NewPolicy{
-			GroupID:                g.ID,
-			Node:                   p.Node,
-			RuleType:               store.PolicyRuleType(p.RuleType),
-			Methods:                p.Methods,
-			Tools:                  p.Tools,
-			RateLimitMaxCalls:      p.RateLimitMaxCalls,
-			RateLimitWindowSeconds: p.RateLimitWindowSeconds,
-			BlockOnScanFlag:        p.BlockOnScanFlag,
-		})
-	}
-	if err := db.ReplacePolicies(context.Background(), newPolicies); err != nil {
+	if err := applyPolicyConfig(context.Background(), db, cfg.Policies); err != nil {
 		slog.Error("failed to apply policy config", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("policy config applied", "rules", len(newPolicies))
 
 	// Node bootstrap (issue #15): config.json stays authoritative for its
 	// own nodes -- each is upserted and deleted entries are pruned on startup
