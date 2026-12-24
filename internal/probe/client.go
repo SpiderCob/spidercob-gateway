@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -138,7 +139,22 @@ func (c *SafeClient) Do(ctx context.Context, method, rawURL string, extraHeaders
 	if !isAllowedReadOnlyMethod(method) {
 		return nil, fmt.Errorf("method %q blocked: only read-only GET, HEAD, OPTIONS are allowed", method)
 	}
+	return c.doRequest(ctx, method, rawURL, nil, extraHeaders, bearerToken)
+}
 
+// DoJSON executes a bounded JSON POST request against the pinned target,
+// strictly for read-only MCP JSON-RPC (initialize/tools/list) and synthetic
+// RAG diagnostic queries. All Section 3 safety guardrails apply.
+func (c *SafeClient) DoJSON(ctx context.Context, rawURL string, body []byte, extraHeaders map[string]string, bearerToken string) (*ProbeResponse, error) {
+	hdrs := make(map[string]string, len(extraHeaders)+1)
+	hdrs["Content-Type"] = "application/json"
+	for k, v := range extraHeaders {
+		hdrs[k] = v
+	}
+	return c.doRequest(ctx, http.MethodPost, rawURL, body, hdrs, bearerToken)
+}
+
+func (c *SafeClient) doRequest(ctx context.Context, method, rawURL string, body []byte, extraHeaders map[string]string, bearerToken string) (*ProbeResponse, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid request URL %q: %w", rawURL, err)
@@ -154,7 +170,11 @@ func (c *SafeClient) Do(ctx context.Context, method, rawURL string, extraHeaders
 	reqCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, method, rawURL, nil)
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, rawURL, bodyReader)
 	if err != nil {
 		return nil, err
 	}

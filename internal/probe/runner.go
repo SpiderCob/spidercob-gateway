@@ -16,8 +16,10 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	if cfg.TargetType == "" {
 		cfg.TargetType = TargetTypeHost
 	}
-	if cfg.TargetType != TargetTypeHost && cfg.TargetType != TargetTypeWebAPI {
-		return cfg, fmt.Errorf("unsupported target type %q: expected host or web_api", cfg.TargetType)
+	switch cfg.TargetType {
+	case TargetTypeHost, TargetTypeWebAPI, TargetTypeMCPServer, TargetTypeRAGEndpoint:
+	default:
+		return cfg, fmt.Errorf("unsupported target type %q: expected host, web_api, mcp_server, or rag_endpoint", cfg.TargetType)
 	}
 	if cfg.Environment == "" {
 		cfg.Environment = EnvProd
@@ -116,6 +118,10 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		results, err = runHostChecks(runCtx, client, target, cfg)
 	case TargetTypeWebAPI:
 		results, err = runWebAPIChecks(runCtx, client, target, cfg)
+	case TargetTypeMCPServer:
+		results, err = runMCPChecks(runCtx, client, target, cfg)
+	case TargetTypeRAGEndpoint:
+		results, err = runRAGChecks(runCtx, client, target, cfg)
 	}
 
 	report.Results = results

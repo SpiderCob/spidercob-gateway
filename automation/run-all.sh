@@ -46,6 +46,8 @@ echo
 echo
 "$script_dir/run-e2e-probe.sh"
 echo
+"$script_dir/run-e2e-probe-mcp-rag.sh"
+echo
 "$script_dir/run-e2e-stream-scan.sh"
 echo
 "$script_dir/run-e2e-hot-reload.sh"
