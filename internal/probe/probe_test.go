@@ -107,6 +107,39 @@ func TestSSRFBlocking(t *testing.T) {
 	}
 }
 
+func TestRunRejectsInvalidRunID(t *testing.T) {
+	for _, runID := range []string{"run\rnext", "run\nnext", "run\x00", "run\x7f"} {
+		report, err := Run(context.Background(), Config{
+			TargetURL: "http://127.0.0.1", Local: true, RunID: runID, Environment: EnvStaging, MaxRPS: 10,
+		})
+		if report != nil || err == nil || !strings.Contains(err.Error(), "-run-id must not contain control characters") {
+			t.Errorf("run ID %q: report status = %v, error = %v; want an input error", runID, report, err)
+		}
+	}
+	cfg, err := NormalizeConfig(Config{TargetURL: "http://127.0.0.1", RunID: "local-audit-42"})
+	if err != nil || cfg.RunID != "local-audit-42" {
+		t.Errorf("valid custom run ID = %q, err = %v", cfg.RunID, err)
+	}
+}
+
+func TestValidateTargetPortRange(t *testing.T) {
+	ctx := context.Background()
+	for _, port := range []string{"0", "65536", "99999999999999999999"} {
+		report, err := Run(ctx, Config{
+			TargetURL: "http://127.0.0.1:" + port, Local: true, Environment: EnvStaging, MaxRPS: 10,
+		})
+		if report != nil || err == nil || !strings.Contains(err.Error(), "port must be between 1 and 65535") {
+			t.Errorf("port %s: report = %v, error = %v; want an input error", port, report, err)
+		}
+	}
+	for _, port := range []string{"1", "65535"} {
+		target, err := ValidateAndResolveTarget(ctx, "https://127.0.0.1:"+port, false, true)
+		if err != nil || target.Port != port {
+			t.Errorf("port %s: target = %v, error = %v; want successful validation", port, target, err)
+		}
+	}
+}
+
 func TestReadOnlyMethodEnforcement(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

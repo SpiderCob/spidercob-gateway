@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // NormalizeConfig applies Section 3 non-negotiable safety defaults and caps.
@@ -70,6 +71,8 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	}
 	if cfg.RunID == "" {
 		cfg.RunID = generateRunID()
+	} else if strings.IndexFunc(cfg.RunID, unicode.IsControl) != -1 {
+		return cfg, errors.New("-run-id must not contain control characters")
 	}
 	return cfg, nil
 }

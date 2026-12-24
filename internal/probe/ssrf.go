@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -96,6 +97,8 @@ func ValidateAndResolveTarget(ctx context.Context, rawURL string, allowPrivateIP
 		} else {
 			port = "80"
 		}
+	} else if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+		return nil, fmt.Errorf("target port must be between 1 and 65535, got %q", port)
 	}
 
 	var ips []net.IP
