@@ -49,6 +49,28 @@ func TestNormalizeConfigCaps(t *testing.T) {
 	}
 }
 
+func TestNormalizeConfigRejectsBlankRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		routes, objectRoutes []string
+		flag                 string
+	}{
+		{"empty protected route", []string{""}, nil, "-route"},
+		{"whitespace protected route", []string{"/valid", " \t"}, nil, "-route"},
+		{"empty object route", nil, []string{""}, "-object-route"},
+		{"whitespace object route", nil, []string{" \n", "/valid"}, "-object-route"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NormalizeConfig(Config{
+				TargetURL: "http://127.0.0.1", Routes: tc.routes, ObjectRoutes: tc.objectRoutes,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.flag+" must not be blank") {
+				t.Errorf("error = %v, want blank %s error", err, tc.flag)
+			}
+		})
+	}
+}
+
 func TestSSRFBlocking(t *testing.T) {
 	ctx := context.Background()
 

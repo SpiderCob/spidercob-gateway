@@ -22,6 +22,16 @@ func NormalizeConfig(cfg Config) (Config, error) {
 	default:
 		return cfg, fmt.Errorf("unsupported target type %q: expected host, web_api, mcp_server, or rag_endpoint", cfg.TargetType)
 	}
+	for _, group := range []struct {
+		flag   string
+		routes []string
+	}{{"-route", cfg.Routes}, {"-object-route", cfg.ObjectRoutes}} {
+		for _, route := range group.routes {
+			if strings.TrimSpace(route) == "" {
+				return cfg, fmt.Errorf("%s must not be blank", group.flag)
+			}
+		}
+	}
 	if cfg.Environment == "" {
 		cfg.Environment = EnvProd
 	}
