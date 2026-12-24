@@ -257,9 +257,8 @@ func (s *statusRecorder) WriteHeader(code int) {
 // real underlying ResponseWriter does -- embedding http.ResponseWriter as
 // an interface field only promotes the methods that interface itself
 // declares (Header/Write/WriteHeader), never Flush, so without this a
-// streamed response forwarded through a statusRecorder (every request
-// except a session's very first initialize -- see ServeHTTP's sr vs w
-// split) would silently never flush incrementally, defeating issue #55's
+// streamed response forwarded through a statusRecorder would silently
+// never flush incrementally, defeating issue #55's
 // entire point on every request after the first one in a session. A safe
 // no-op when the underlying writer doesn't support it (e.g. in tests
 // using a plain httptest.ResponseRecorder without a Flusher).
@@ -536,7 +535,7 @@ func bearerToken(authz string) (string, bool) {
 	return token, true
 }
 
-func (g *Gateway) handleNewSession(w http.ResponseWriter, r *http.Request, nc *nodeConfig, body []byte, blockOnScanFlag bool) {
+func (g *Gateway) handleNewSession(w *statusRecorder, r *http.Request, nc *nodeConfig, body []byte, blockOnScanFlag bool) {
 	upstream, err := g.newUpstream(r.Context(), nc)
 	if err != nil {
 		switch {
@@ -556,7 +555,16 @@ func (g *Gateway) handleNewSession(w http.ResponseWriter, r *http.Request, nc *n
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	defer func() {
+		if !isSuccessfulStatus(w.status) {
+			_ = g.sessions.end(context.WithoutCancel(r.Context()), sess.id)
+		}
+	}()
 	g.forward(w, r, sess, true, "initialize", "", body, blockOnScanFlag) // handleNewSession is only ever reached when rpcMethod == "initialize"
+}
+
+func isSuccessfulStatus(status int) bool {
+	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }
 
 func (g *Gateway) handleDelete(w http.ResponseWriter, ctx context.Context, nodeName, sessionID string) {
@@ -786,7 +794,7 @@ func (g *Gateway) finishBufferedForward(w http.ResponseWriter, r *http.Request, 
 			w.Header().Add(k, v)
 		}
 	}
-	if newSession {
+	if newSession && isSuccessfulStatus(buf.status) {
 		w.Header().Set("Mcp-Session-Id", sess.id)
 		http.SetCookie(w, &http.Cookie{
 			Name: sessionCookieName, Value: sess.id,
@@ -880,7 +888,7 @@ func (g *Gateway) forwardStreaming(w http.ResponseWriter, r *http.Request, sess 
 			w.Header().Add(k, v)
 		}
 	}
-	if newSession {
+	if newSession && isSuccessfulStatus(resp.StatusCode) {
 		w.Header().Set("Mcp-Session-Id", sess.id)
 		http.SetCookie(w, &http.Cookie{
 			Name: sessionCookieName, Value: sess.id,

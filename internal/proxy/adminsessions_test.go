@@ -3,8 +3,83 @@ package proxy
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestGateway_FailedInitializeLeavesNoLiveSession(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstreamURL := "http://" + listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gw := newHTTPTestGateway(t, upstreamURL)
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		rec := doWithSession(gw, "jira", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+		if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "connection refused") {
+			t.Fatalf("attempt %d: initialize status = %d, body = %s; want 502 from refused upstream", attempt, rec.Code, rec.Body)
+		}
+		if got := gw.ListSessions(); len(got) != 0 {
+			t.Errorf("attempt %d: ListSessions after failed initialize = %+v, want empty", attempt, got)
+		}
+	}
+}
+
+func TestGateway_InitializeHTTPErrorTearsDownOnlyNewSession(t *testing.T) {
+	var rejectInitialize atomic.Bool
+	var deletions atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Mcp-Session-Id") {
+		case "established":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "rejected":
+			if r.Method == http.MethodDelete {
+				deletions.Add(1)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			if rejectInitialize.Load() {
+				w.Header().Set("Mcp-Session-Id", "rejected")
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Mcp-Session-Id", "established")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{}}`))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gw := newHTTPTestGateway(t, upstream.URL)
+	sessionID, _ := initialize(t, gw, "jira")
+	rejectInitialize.Store(true)
+
+	const body = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	rec := doWithSession(gw, "jira", "", body)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("initialize status = %d, want 503", rec.Code)
+	}
+	if id := rec.Header().Get("Mcp-Session-Id"); id != "" || len(rec.Result().Cookies()) != 0 {
+		t.Error("failed initialize advertised a new session")
+	}
+	if got := deletions.Load(); got != 1 {
+		t.Errorf("DELETE requests for rejected upstream session = %d, want 1", got)
+	}
+
+	rec = doWithSession(gw, "jira", sessionID, body)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("existing session's initialize status = %d, want 503", rec.Code)
+	}
+	if got := gw.ListSessions(); len(got) != 1 || got[0].ID != sessionID {
+		t.Errorf("ListSessions after failed initializes = %+v, want only %q", got, sessionID)
+	}
+}
 
 // TestGateway_ListSessionsReflectsLiveMCPSessions is the Gateway-level
 // counterpart to TestSessionManager_ListReturnsLiveSessionsWithPrincipalAndNode
