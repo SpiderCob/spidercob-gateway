@@ -47,8 +47,9 @@ start_gateway() {
 	for _ in $(seq 1 50); do
 		if curl -fsS "${base}/healthz" >/dev/null 2>&1; then
 			local status
-			status=$(curl -fsS -o /dev/null -w '%{http_code}' -c "$work_dir/cookies" \
-				-X POST "${base}/admin/ui/session" -d '{"username":"alice","password":"local-test-password"}')
+			status=$(printf '{"username":"alice","password":"%s"}' "$admin_password" |
+				curl -fsS -o /dev/null -w '%{http_code}' -c "$work_dir/cookies" \
+					-X POST "${base}/admin/ui/session" --data-binary @-)
 			[[ "$status" == 201 ]]
 			return
 		fi
@@ -69,7 +70,8 @@ put_policies() {
 }
 
 (cd "$repo_root" && go build -o "$work_dir/gateway" ./cmd/spidercob)
-printf 'username,password,groups\nalice,local-test-password,admin\n' >"$work_dir/users.csv"
+admin_password=$(openssl rand -hex 24)
+(umask 077; printf 'username,password,groups\nalice,%s,admin\n' "$admin_password" >"$work_dir/users.csv")
 allow='[{"group":"admin","node":"echo","rule_type":"allow"}]'
 deny='[{"group":"admin","node":"echo","rule_type":"deny"}]'
 
