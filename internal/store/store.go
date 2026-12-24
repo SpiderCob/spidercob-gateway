@@ -11,10 +11,9 @@
 // config-file-only, same bootstrap pattern config.Nodes itself used to
 // be -- internal/adminapi (issue #13) manages agents/groups/policies/
 // nodes over HTTP now, but idp_trust still has no admin-managed
-// equivalent. Unlike policies (fully replaced from config on every
-// startup, no independent state of its own) or tool_pins (never touched
-// by config, must survive a restart unchanged or TOFU is trivially
-// bypassed), mcp_nodes splits the difference by row: "config"-sourced
+// equivalent. Policies are replaced from config on startup until an admin
+// takes ownership of the entire rule set. By contrast, mcp_nodes tracks
+// ownership by row: "config"-sourced
 // rows are upserted from config.Nodes on every startup (config stays
 // authoritative for those specifically), "admin"-sourced rows are never
 // touched by the config bootstrap at all. The remaining Phase 3+ tables
@@ -281,14 +280,8 @@ type Store interface {
 	UserGroups(ctx context.Context, userID int64) ([]Group, error)
 	AgentGroups(ctx context.Context, agentID int64) ([]Group, error)
 
-	// ReplacePolicies atomically replaces the entire policies table with
-	// the given set. Config is the sole source of policy truth in this
-	// phase (no admin API exists yet, issue #7) -- unlike identity data
-	// (users/agents, which must never be silently regenerated on
-	// restart), policy has no independent state of its own beyond config,
-	// so treating config as the complete desired state and reapplying it
-	// fresh on every startup is simpler and safer than diffing or
-	// accumulating stale rules across restarts.
+	// ReplacePolicies atomically replaces the entire policy set and marks
+	// it as admin-managed so startup config cannot overwrite it.
 	ReplacePolicies(ctx context.Context, policies []NewPolicy) error
 	// PoliciesForGroups returns every policy rule attached to any of
 	// groupIDs, scoped to node -- the evaluator's hot-path query.

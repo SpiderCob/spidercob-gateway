@@ -609,6 +609,43 @@ func TestReplacePoliciesAndPoliciesForGroups(t *testing.T) {
 	}
 }
 
+func TestFailedPolicyReplacementDoesNotTakeOwnership(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	group, err := s.CreateGroup(ctx, "engineering")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	configured := []NewPolicy{{GroupID: group.ID, Node: "echo", RuleType: PolicyDeny}}
+	if applied, err := s.ReplaceConfigPolicies(ctx, configured); err != nil || !applied {
+		t.Fatalf("ReplaceConfigPolicies: applied=%v, err=%v", applied, err)
+	}
+
+	invalid := []NewPolicy{
+		{GroupID: group.ID, Node: "echo", RuleType: PolicyAllow},
+		{GroupID: group.ID, Node: "echo", RuleType: "invalid"},
+	}
+	if err := s.ReplacePolicies(ctx, invalid); err == nil {
+		t.Fatal("ReplacePolicies unexpectedly accepted invalid rule")
+	}
+	if managed, err := s.PoliciesManagedByAdmin(ctx); err != nil || managed {
+		t.Fatalf("PoliciesManagedByAdmin after failed replace: managed=%v, err=%v", managed, err)
+	}
+	if got, err := s.AllPolicies(ctx); err != nil || len(got) != 1 || got[0].RuleType != PolicyDeny {
+		t.Fatalf("AllPolicies after failed replace: got %+v, err=%v; want the original deny rule", got, err)
+	}
+
+	if err := s.ReplacePolicies(ctx, nil); err != nil {
+		t.Fatalf("clear policies: %v", err)
+	}
+	if applied, err := s.ReplaceConfigPolicies(ctx, configured); err != nil || applied {
+		t.Fatalf("ReplaceConfigPolicies after admin clear: applied=%v, err=%v", applied, err)
+	}
+	if got, err := s.AllPolicies(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("AllPolicies after admin clear: got %+v, err=%v; want no rules", got, err)
+	}
+}
+
 func TestAllPolicies(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

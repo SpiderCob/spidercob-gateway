@@ -184,16 +184,9 @@ type Config struct {
 	// support.
 	TrustedIdPs []TrustedIdP `json:"trusted_idps,omitempty"`
 
-	// Policies declares the real access-control rules (issue #7) --
-	// config-file bootstrap, same posture as SeedAgents/TrustedIdPs (no
-	// admin API yet). Unlike SeedAgents (create-if-missing, since
-	// credentials must never be silently regenerated), Policies fully
-	// REPLACES whatever's in the store's policies table on every startup:
-	// policy has no independent state of its own beyond config in this
-	// phase, so config is the complete desired state, not a set of
-	// increments. Absent or empty means every request is denied
-	// (policy.DenyAll{}'s effective behavior even with the real evaluator
-	// wired in -- no groups have any rules).
+	// Policies is the full rule set applied at startup until an admin
+	// changes it. After that, the database is authoritative, even when
+	// the admin deliberately clears all rules.
 	Policies []PolicyRule `json:"policies,omitempty"`
 
 	// PinRefreshIntervalSeconds is the default tool-pin drift-check

@@ -71,6 +71,10 @@ curl -s http://localhost:8080/token \
 
 Then point your MCP client at `http://localhost:8080/mcp/<node-name>` with `Authorization: Bearer <access_token>`.
 
+`policies` from `config.json` apply at startup until an admin changes the rule set. After that, the SQLite
+database is authoritative across restarts, even if the admin cleared all rules. Make further changes through
+the admin API or UI.
+
 No Docker? `make run` builds the admin UI and runs the gateway with your local Go toolchain (Go and Node.js needed).
 
 ## Use it with Claude Code, Claude Desktop or Cursor

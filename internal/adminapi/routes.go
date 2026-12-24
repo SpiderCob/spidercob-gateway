@@ -687,11 +687,6 @@ func (a *AdminAPI) listPolicies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// replacePolicies reuses store.ReplacePolicies's exact semantics (issue
-// #7) -- a full replace, not an incremental diff, the same idempotency
-// strategy config.Policies bootstrap already relies on. This is now a
-// second caller of that same store method, not a second policy-
-// application code path.
 func (a *AdminAPI) replacePolicies(w http.ResponseWriter, r *http.Request) {
 	var reqs []policyRuleRequest
 	if err := json.NewDecoder(r.Body).Decode(&reqs); err != nil {
