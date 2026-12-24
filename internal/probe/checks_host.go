@@ -56,8 +56,10 @@ func runHostChecks(ctx context.Context, client *SafeClient, target *ResolvedTarg
 		res, err := fn(ctx, client, target, cfg)
 		if errors.Is(err, ErrRateLimitedAbort) {
 			if res.CheckID != "" {
-				res.Status = StatusSkipped
-				res.Summary = "Check interrupted by rate-limit abort."
+				if res.Status == "" {
+					res.Status = StatusSkipped
+					res.Summary = "Check interrupted by rate-limit abort."
+				}
 				results = append(results, res)
 			}
 			return results, ErrRateLimitedAbort
