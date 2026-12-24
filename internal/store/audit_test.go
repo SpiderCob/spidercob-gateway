@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
 )
 
 func testAuditRecord(action, resource string) audit.Record {

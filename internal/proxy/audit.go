@@ -2,12 +2,12 @@ package proxy
 
 import (
 	"context"
-	"github.com/sumeetgp/spidercob-gateway/internal/principal"
+	"github.com/SpiderCob/spidercob-gateway/internal/principal"
 	"log/slog"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/metrics"
 )
 
 // auditQueueCapacity bounds the in-memory buffer between a request's own

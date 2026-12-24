@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/identity"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/identity"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 type testEnv struct {

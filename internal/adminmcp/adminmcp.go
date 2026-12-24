@@ -13,17 +13,17 @@ package adminmcp
 import (
 	"context"
 	"fmt"
-	"github.com/sumeetgp/spidercob-gateway/internal/principal"
+	"github.com/SpiderCob/spidercob-gateway/internal/principal"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/proxy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/proxy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // ServerName is this node's reserved name -- the composition root

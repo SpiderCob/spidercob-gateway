@@ -11,9 +11,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // fakeSessionKiller records every EndSession call it receives -- the

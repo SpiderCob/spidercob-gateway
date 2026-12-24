@@ -1,6 +1,6 @@
 package policy
 
-import "github.com/sumeetgp/spidercob-gateway/internal/store"
+import "github.com/SpiderCob/spidercob-gateway/internal/store"
 
 // evalResult is what the pure matching/evaluation logic produces --
 // deliberately separate from Decision, which additionally reflects

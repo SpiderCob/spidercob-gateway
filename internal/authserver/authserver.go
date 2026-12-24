@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sumeetgp/spidercob-gateway/internal/principal"
+	"github.com/SpiderCob/spidercob-gateway/internal/principal"
 	"net/http"
 	"strings"
 	"sync"
@@ -24,9 +24,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/identity"
-	"github.com/sumeetgp/spidercob-gateway/internal/idptrust"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/identity"
+	"github.com/SpiderCob/spidercob-gateway/internal/idptrust"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // Grant types. "client_credentials" is the standard RFC 6749 one;

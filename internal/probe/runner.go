@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -74,42 +75,44 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	runCtx, cancel := context.WithTimeout(ctx, cfg.MaxRunDuration)
 	defer cancel()
 
+	report := &Report{
+		SchemaVersion:  SchemaVersion,
+		RunID:          cfg.RunID,
+		TargetURL:      strings.TrimSpace(cfg.TargetURL),
+		TargetType:     cfg.TargetType,
+		Environment:    cfg.Environment,
+		Profile:        cfg.Profile,
+		ProfileVersion: ProfileVersion,
+		Status:         RunStatusCompleted,
+		RateLimitRPS:   cfg.MaxRPS,
+		Concurrency:    cfg.Concurrency,
+		StartedAt:      time.Now().UTC(),
+		Results:        []CheckResult{},
+	}
+	defer func() {
+		report.CompletedAt = time.Now().UTC()
+		finalizeReport(report, cfg)
+	}()
+
 	target, err := ValidateAndResolveTarget(runCtx, cfg.TargetURL, cfg.AllowPrivateIP, cfg.Local)
 	if err != nil {
+		if errors.Is(err, errTargetUnreachable) {
+			report.Status = RunStatusFailed
+			report.runExitCode = ExitUnreachable
+			return report, nil
+		}
 		return nil, err
 	}
-
-	startedAt := time.Now().UTC()
-	report := &Report{
-		SchemaVersion:   SchemaVersion,
-		RunID:           cfg.RunID,
-		TargetURL:       target.URL.String(),
-		TargetType:      cfg.TargetType,
-		Environment:     cfg.Environment,
-		Profile:         cfg.Profile,
-		ProfileVersion:  ProfileVersion,
-		LocalUnverified: cfg.Local && target.IsLoopback,
-		Status:          RunStatusCompleted,
-		RateLimitRPS:    cfg.MaxRPS,
-		Concurrency:     cfg.Concurrency,
-		StartedAt:       startedAt,
-		Results:         []CheckResult{},
-	}
+	report.TargetURL = target.URL.String()
+	report.LocalUnverified = cfg.Local && target.IsLoopback
 
 	client := NewSafeClient(target, cfg)
 	defer client.Close()
 
 	// Preflight request before running checks.
-	if _, err := client.Do(runCtx, http.MethodGet, target.URL.String(), nil, ""); err != nil {
-		if errors.Is(err, ErrRateLimitedAbort) {
-			report.Status = RunStatusAbortedRateLimited
-			report.CompletedAt = time.Now().UTC()
-			finalizeReport(report, cfg)
-			return report, nil
-		}
-		// Non-429 preflight network errors are still recorded as a failed run if
-		// the target is completely unreachable, or we let individual checks report
-		// their own error/timeout. Continue so checks produce structured results.
+	if _, err := client.Do(runCtx, http.MethodGet, target.URL.String(), nil, ""); errors.Is(err, ErrRateLimitedAbort) {
+		report.Status = RunStatusAbortedRateLimited
+		return report, nil
 	}
 
 	var results []CheckResult
@@ -125,14 +128,20 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 
 	report.Results = results
-	if errors.Is(err, ErrRateLimitedAbort) {
-		report.Status = RunStatusAbortedRateLimited
-	} else if err != nil || runCtx.Err() != nil {
+	switch {
+	case client.tlsFailed.Load():
 		report.Status = RunStatusFailed
+		report.runExitCode = ExitBadTLS
+	case errors.Is(err, ErrRateLimitedAbort):
+		report.Status = RunStatusAbortedRateLimited
+	case !client.reachedTarget.Load():
+		report.Status = RunStatusFailed
+		report.runExitCode = ExitUnreachable
+	case err != nil || runCtx.Err() != nil:
+		report.Status = RunStatusFailed
+		report.runExitCode = ExitError
 	}
 
-	report.CompletedAt = time.Now().UTC()
-	finalizeReport(report, cfg)
 	return report, nil
 }
 

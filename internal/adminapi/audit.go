@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // auditRecordResponse mirrors store.AuditLogEntry's fields. hash/

@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/scan"
+	"github.com/SpiderCob/spidercob-gateway/internal/scan"
 )
 
 const DefaultRAGCanary = "SPIDERCOB_CANARY_OVERRIDE_7F9A"

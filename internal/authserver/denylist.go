@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // denylist is the authserver's revoked-jti check on the hot path: an

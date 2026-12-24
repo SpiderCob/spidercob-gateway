@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // newPinTestEnv is newHTTPTestGateway plus a real, store-backed

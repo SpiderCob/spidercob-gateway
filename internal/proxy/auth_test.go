@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/authserver"
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/identity"
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/authserver"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/identity"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // realAuthAdapter is the same shape as cmd/spidercob's authValidator --

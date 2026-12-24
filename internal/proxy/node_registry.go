@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
 )
 
 // buildNodeConfig turns a validated config.Node into the *nodeConfig

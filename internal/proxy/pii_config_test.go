@@ -3,7 +3,7 @@ package proxy
 import (
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
 )
 
 // TestNew_ScanDetectEmailPhoneConfigReachesTheScanChain proves

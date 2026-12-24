@@ -35,6 +35,8 @@ func runWebAPIChecks(ctx context.Context, client *SafeClient, target *ResolvedTa
 		res, err := fn(ctx, client, target, cfg)
 		if errors.Is(err, ErrRateLimitedAbort) {
 			if res.CheckID != "" {
+				res.Status = StatusSkipped
+				res.Summary = "Check interrupted by rate-limit abort."
 				results = append(results, res)
 			}
 			return results, ErrRateLimitedAbort
@@ -81,14 +83,20 @@ func isNonEmptyJSON(body []byte) bool {
 }
 
 // 1. api.auth.unauthenticated_access
-func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.auth.unauthenticated_access",
 		Title:    "Protected API routes reject unauthenticated requests",
 		Severity: SeverityHigh,
 	}
 
-	routes := effectiveAPIRoutes(cfg, target)
+	routes := cfg.Routes
+	if len(routes) == 0 {
+		res.Status = StatusSkipped
+		res.Severity = SeverityInfo
+		res.Summary = "No protected routes declared with -route."
+		return res, nil
+	}
 	var exposed []string
 	var lastURL string
 	var lastResp *ProbeResponse
@@ -140,14 +148,20 @@ func checkAPIUnauthenticatedAccess(ctx context.Context, client *SafeClient, targ
 }
 
 // 2. api.auth.method_override
-func checkAPIMethodOverride(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPIMethodOverride(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.auth.method_override",
 		Title:    "Protected API routes resist read-only verb/header bypasses",
 		Severity: SeverityHigh,
 	}
 
-	routes := effectiveAPIRoutes(cfg, target)
+	routes := cfg.Routes
+	if len(routes) == 0 {
+		res.Status = StatusSkipped
+		res.Severity = SeverityInfo
+		res.Summary = "No protected routes declared with -route."
+		return res, nil
+	}
 	var bypassed []string
 	var evidenceURL string
 	var evidenceMethod string
@@ -385,11 +399,19 @@ func checkAPIErrorLeakage(ctx context.Context, client *SafeClient, target *Resol
 }
 
 // 5. api.authz.cross_account_read (opt-in when both SPIDERCOB_PROBE_TOKEN and SPIDERCOB_PROBE_TOKEN_B are set)
-func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, target *ResolvedTarget, cfg Config) (CheckResult, error) {
+func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, _ *ResolvedTarget, cfg Config) (CheckResult, error) {
 	res := CheckResult{
 		CheckID:  "api.authz.cross_account_read",
 		Title:    "Cross-account read authorization check (multi-credential)",
 		Severity: SeverityHigh,
+	}
+
+	routes := cfg.ObjectRoutes
+	if len(routes) == 0 {
+		res.Status = StatusSkipped
+		res.Severity = SeverityInfo
+		res.Summary = "No object routes declared with -object-route."
+		return res, nil
 	}
 
 	if cfg.TokenA == "" || cfg.TokenB == "" {
@@ -397,11 +419,6 @@ func checkAPICrossAccountRead(ctx context.Context, client *SafeClient, target *R
 		res.Severity = SeverityInfo
 		res.Summary = fmt.Sprintf("Skipped: set both %s and %s env vars to enable cross-account read verification.", EnvProbeTokenA, EnvProbeTokenB)
 		return res, nil
-	}
-
-	routes := cfg.ObjectRoutes
-	if len(routes) == 0 {
-		routes = effectiveAPIRoutes(cfg, target)
 	}
 
 	var flagged []string

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/metrics"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 // fakeAuditRecorder is an in-memory AuditRecorder that records every call

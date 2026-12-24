@@ -3,7 +3,7 @@ package policy
 import (
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
 )
 
 func TestEvaluate_DefaultDenyWithNoMatchingRule(t *testing.T) {

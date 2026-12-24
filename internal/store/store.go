@@ -27,7 +27,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
 )
 
 // ErrNotFound is returned by lookup methods when no matching row exists.

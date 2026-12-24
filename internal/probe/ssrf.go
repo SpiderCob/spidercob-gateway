@@ -2,12 +2,15 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"strings"
 )
+
+var errTargetUnreachable = errors.New("target unreachable")
 
 // ResolvedTarget holds the canonicalized target URL and the single pinned IP
 // resolved at startup to prevent DNS rebinding and SSRF.
@@ -101,14 +104,14 @@ func ValidateAndResolveTarget(ctx context.Context, rawURL string, allowPrivateIP
 	} else {
 		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 		if err != nil {
-			return nil, fmt.Errorf("resolving target host %q: %w", host, err)
+			return nil, fmt.Errorf("%w: resolving target host %q: %w", errTargetUnreachable, host, err)
 		}
 		for _, a := range addrs {
 			ips = append(ips, a.IP)
 		}
 	}
 	if len(ips) == 0 {
-		return nil, fmt.Errorf("no IP addresses resolved for host %q", host)
+		return nil, fmt.Errorf("%w: no IP addresses resolved for host %q", errTargetUnreachable, host)
 	}
 
 	// Validate every resolved IP before pinning the first one so dual-homed

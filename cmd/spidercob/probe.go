@@ -8,13 +8,13 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/probe"
+	"github.com/SpiderCob/spidercob-gateway/internal/probe"
 )
 
 // runProbe implements the "spidercob probe" subcommand: safe, read-only,
 // non-destructive Host, Web API, MCP, and RAG/LLM security posture checks
 // with redacted JSON report v1 output and optional Portal upload.
-func runProbe(args []string) {
+func runProbe(args []string) int {
 	fs := flag.NewFlagSet("probe", flag.ExitOnError)
 	target := fs.String("target", "", "target base URL to probe, e.g. https://example.com (required)")
 	targetType := fs.String("type", string(probe.TargetTypeHost), "target type: host, web_api, mcp_server, or rag_endpoint")
@@ -28,6 +28,7 @@ func runProbe(args []string) {
 	local := fs.Bool("local", false, "allow probing loopback (127.0.0.1/localhost/::1) for local dev testing; tags report local_unverified")
 	runID := fs.String("run-id", "", "optional run ID for X-SpiderCob-Probe audit header (auto-generated if omitted)")
 	outPath := fs.String("out", "", "optional file path to write JSON report (defaults to stdout)")
+	failOn := fs.String("fail-on", string(probe.DefaultFailOn), "exit 1 on findings at or above this severity: info, low, medium, high, critical, or none")
 	insecureSkipVerify := fs.Bool("insecure-skip-verify", false, "skip TLS verification on HTTP checks (TLS certificate check still reports chain errors)")
 	baselineToolHash := fs.String("baseline-tool-hash", "", "approved canonical tool set SHA-256 hash for mcp_server schema drift check")
 	canary := fs.String("canary", "", "synthetic canary marker for rag_endpoint indirect-injection check")
@@ -44,6 +45,10 @@ func runProbe(args []string) {
 
 	if *target == "" {
 		fatalProbe("probe: -target is required")
+	}
+	threshold, err := probe.ParseFailOn(*failOn)
+	if err != nil {
+		fatalProbe(fmt.Sprintf("probe: %v", err))
 	}
 
 	tokenA := os.Getenv(probe.EnvProbeTokenA)
@@ -144,9 +149,10 @@ func runProbe(args []string) {
 	if uploadErr != nil {
 		fatalProbe(fmt.Sprintf("probe: %v", uploadErr))
 	}
+	return report.ExitCode(threshold)
 }
 
 func fatalProbe(msg string) {
 	_, _ = fmt.Fprintln(os.Stderr, msg)
-	os.Exit(2)
+	os.Exit(probe.ExitError)
 }

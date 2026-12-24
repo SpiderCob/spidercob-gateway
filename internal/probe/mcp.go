@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/proxy"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/proxy"
 )
 
 const mcpAcceptHeader = "application/json, text/event-stream"

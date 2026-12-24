@@ -10,20 +10,20 @@ import (
 	"os"
 	"time"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/adminapi"
-	"github.com/sumeetgp/spidercob-gateway/internal/adminmcp"
-	"github.com/sumeetgp/spidercob-gateway/internal/audit"
-	"github.com/sumeetgp/spidercob-gateway/internal/authserver"
-	"github.com/sumeetgp/spidercob-gateway/internal/config"
-	"github.com/sumeetgp/spidercob-gateway/internal/identity"
-	"github.com/sumeetgp/spidercob-gateway/internal/idptrust"
-	"github.com/sumeetgp/spidercob-gateway/internal/metrics"
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
-	"github.com/sumeetgp/spidercob-gateway/internal/policy"
-	"github.com/sumeetgp/spidercob-gateway/internal/proxy"
-	"github.com/sumeetgp/spidercob-gateway/internal/store"
-	"github.com/sumeetgp/spidercob-gateway/internal/uisession"
-	"github.com/sumeetgp/spidercob-gateway/internal/webui"
+	"github.com/SpiderCob/spidercob-gateway/internal/adminapi"
+	"github.com/SpiderCob/spidercob-gateway/internal/adminmcp"
+	"github.com/SpiderCob/spidercob-gateway/internal/audit"
+	"github.com/SpiderCob/spidercob-gateway/internal/authserver"
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
+	"github.com/SpiderCob/spidercob-gateway/internal/identity"
+	"github.com/SpiderCob/spidercob-gateway/internal/idptrust"
+	"github.com/SpiderCob/spidercob-gateway/internal/metrics"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/policy"
+	"github.com/SpiderCob/spidercob-gateway/internal/proxy"
+	"github.com/SpiderCob/spidercob-gateway/internal/store"
+	"github.com/SpiderCob/spidercob-gateway/internal/uisession"
+	"github.com/SpiderCob/spidercob-gateway/internal/webui"
 )
 
 // version, commit, and date are overridden at build time via
@@ -259,12 +259,22 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "probe" {
-		runProbe(os.Args[2:])
-		return
+		os.Exit(runProbe(os.Args[2:]))
 	}
 
 	cfgPath := flag.String("config", "config.json", "path to gateway config file")
 	showVersion := flag.Bool("version", false, "print version information and exit")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
+		flag.PrintDefaults()
+		fmt.Fprintln(flag.CommandLine.Output(), "\nCommands:\n  probe    Run read-only security checks (see spidercob probe --help)")
+	}
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "-h", "--h", "-help", "--help":
+			flag.CommandLine.SetOutput(os.Stdout)
+		}
+	}
 	flag.Parse()
 
 	// Checked before any config/store I/O -- "spidercob -version" must

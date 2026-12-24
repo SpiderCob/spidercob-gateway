@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sumeetgp/spidercob-gateway/internal/pin"
+	"github.com/SpiderCob/spidercob-gateway/internal/pin"
 )
 
 func TestMCPChecksVulnerableAndHardened(t *testing.T) {

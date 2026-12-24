@@ -8,9 +8,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -37,6 +39,8 @@ type SafeClient struct {
 	limiter        *rate.Limiter
 	requestTimeout time.Duration
 	maxBodyBytes   int64
+	reachedTarget  atomic.Bool
+	tlsFailed      atomic.Bool
 
 	mu                   sync.Mutex
 	consecutiveRateLimit int
@@ -170,6 +174,15 @@ func (c *SafeClient) doRequest(ctx context.Context, method, rawURL string, body 
 	reqCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
 	defer cancel()
 
+	if parsed.Scheme == "https" {
+		reqCtx = httptrace.WithClientTrace(reqCtx, &httptrace.ClientTrace{
+			TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+				if err != nil {
+					c.tlsFailed.Store(true)
+				}
+			},
+		})
+	}
 	var bodyReader io.Reader
 	if len(body) > 0 {
 		bodyReader = bytes.NewReader(body)
@@ -196,6 +209,7 @@ func (c *SafeClient) doRequest(ctx context.Context, method, rawURL string, body 
 	if err != nil {
 		return nil, err
 	}
+	c.reachedTarget.Store(true)
 	defer func() { _ = resp.Body.Close() }()
 
 	if err := c.recordStatus(resp.StatusCode); err != nil {

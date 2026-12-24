@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,6 +188,141 @@ func TestRateLimitAbortOnThree429s(t *testing.T) {
 	}
 	if hits.Load() != 3 {
 		t.Fatalf("hits = %d, want 3 consecutive 429s before abort", hits.Load())
+	}
+	for _, result := range rep.Results {
+		switch result.Status {
+		case StatusPass, StatusFail, StatusUnverified, StatusSkipped, StatusError:
+		default:
+			t.Errorf("%s has invalid status %q", result.CheckID, result.Status)
+		}
+	}
+}
+
+func TestRunFailedTarget(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "http://" + listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	https := httptest.NewTLSServer(handler)
+	t.Cleanup(https.Close)
+	plain := httptest.NewServer(handler)
+	t.Cleanup(plain.Close)
+
+	for _, tc := range []struct {
+		name, url  string
+		targetType TargetType
+		want       RunStatus
+		wantExit   int
+	}{
+		{"refused connection", target, TargetTypeHost, RunStatusFailed, ExitUnreachable},
+		{"unable to resolve", "http://unresolvable..invalid", TargetTypeHost, RunStatusFailed, ExitUnreachable},
+		{"untrusted certificate", https.URL, TargetTypeWebAPI, RunStatusFailed, ExitBadTLS},
+		{"TLS handshake error", strings.Replace(plain.URL, "http:", "https:", 1), TargetTypeWebAPI, RunStatusFailed, ExitBadTLS},
+		{"received HTTP response", plain.URL, TargetTypeWebAPI, RunStatusCompleted, ExitOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rep, err := Run(context.Background(), Config{
+				TargetURL: tc.url, TargetType: tc.targetType,
+				Environment: EnvStaging, MaxRPS: 10, Local: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Status != tc.want {
+				t.Errorf("status = %s, want %s", rep.Status, tc.want)
+			}
+			if code := rep.ExitCode(FailOnNone); code != tc.wantExit {
+				t.Errorf("exit code = %d, want %d", code, tc.wantExit)
+			}
+		})
+	}
+}
+
+func TestFindingExitThreshold(t *testing.T) {
+	report := Report{Results: []CheckResult{
+		{Status: StatusFail, Severity: SeverityMedium},
+		{Status: StatusError, Severity: SeverityCritical},
+		{Status: StatusSkipped, Severity: SeverityHigh},
+	}}
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{
+		{"info", ExitFindings},
+		{"low", ExitFindings},
+		{"medium", ExitFindings},
+		{"high", ExitOK},
+		{"critical", ExitOK},
+		{"none", ExitOK},
+	} {
+		threshold, err := ParseFailOn(tc.value)
+		if err != nil {
+			t.Errorf("ParseFailOn(%q): %v", tc.value, err)
+			continue
+		}
+		if code := report.ExitCode(threshold); code != tc.want {
+			t.Errorf("ExitCode(%q) = %d, want %d", threshold, code, tc.want)
+		}
+	}
+	for _, invalid := range []string{"", "unknown"} {
+		if _, err := ParseFailOn(invalid); err == nil {
+			t.Errorf("ParseFailOn(%q): expected error", invalid)
+		}
+	}
+	if code := (&Report{}).ExitCode(DefaultFailOn); code != ExitOK {
+		t.Errorf("empty report exit code = %d, want %d", code, ExitOK)
+	}
+}
+
+func TestWebAPIAuthChecksRequireDeclaredRoutes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"public":true}`))
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name       string
+		routes     []string
+		wantAccess CheckStatus
+	}{
+		{"no routes", nil, StatusSkipped},
+		{"protected route declaration only", []string{"/public"}, StatusFail},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rep, err := Run(context.Background(), Config{
+				TargetURL: srv.URL, TargetType: TargetTypeWebAPI, Routes: tc.routes,
+				Environment: EnvStaging, MaxRPS: 10, Local: true,
+				TokenA: "fixture-a", TokenB: "fixture-b",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			byID := make(map[string]CheckStatus)
+			for _, r := range rep.Results {
+				byID[r.CheckID] = r.Status
+			}
+			want := map[string]CheckStatus{
+				"api.auth.unauthenticated_access": tc.wantAccess,
+				"api.authz.cross_account_read":    StatusSkipped,
+			}
+			if len(tc.routes) == 0 {
+				want["api.auth.method_override"] = StatusSkipped
+			}
+			for id, status := range want {
+				if byID[id] != status {
+					t.Errorf("%s status = %q, want %q", id, byID[id], status)
+				}
+			}
+		})
 	}
 }
 
