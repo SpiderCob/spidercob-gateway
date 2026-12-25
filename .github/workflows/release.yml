@@ -38,6 +38,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4 # .goreleaser.yml builds the admin UI
+        with:
+          node-version: '24'
       # Deliberately NOT pinning cosign-release here: the action's own
       # default (verified against this repo directly -- v3.0.6, at time
       # of writing) is the version its own install-verification logic is
@@ -127,6 +130,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - uses: sigstore/cosign-installer@v3 # see the release job's comment above -- deliberately using the action's own tested default version
       - uses: goreleaser/goreleaser-action@v6
         with:

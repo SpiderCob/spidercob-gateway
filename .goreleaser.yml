@@ -22,6 +22,11 @@ before:
     # build/go test all require it), so this is a real guard against
     # drift, not busywork. Flagged by Copilot's review on PR #50.
     - go mod tidy -diff
+    # go:embed only captures what's on disk at compile time, so without
+    # this the released binary 404s on /ui/. The web build empties dist/,
+    # hence the touch to put the tracked placeholder back.
+    - make web
+    - touch internal/webui/dist/.gitkeep
 
 builds:
   - id: spidercob
