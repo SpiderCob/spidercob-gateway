@@ -12,7 +12,9 @@ import {
 } from '../api'
 import { classifyCell, rulesForCell, type CellState } from '../policyMatrix'
 
-function emptyRule(): PolicyRule {
+type PolicyDraft = PolicyRule & { methodsText?: string; toolsText?: string }
+
+function emptyRule(): PolicyDraft {
   return { group: '', node: '', rule_type: 'allow' }
 }
 
@@ -36,6 +38,14 @@ function parseCommaList(value: string): string[] | undefined {
   return entries.length > 0 ? entries : undefined
 }
 
+function toRule({ methodsText, toolsText, ...rule }: PolicyDraft): PolicyRule {
+  return {
+    ...rule,
+    methods: methodsText === undefined ? rule.methods : parseCommaList(methodsText),
+    tools: toolsText === undefined ? rule.tools : parseCommaList(toolsText),
+  }
+}
+
 const CELL_LABEL: Record<CellState, string> = {
   'no-rule': '—',
   allowed: 'allow',
@@ -47,7 +57,7 @@ type View = 'list' | 'matrix'
 
 export default function Policies() {
   const [saved, setSaved] = useState<PolicyRule[] | null>(null)
-  const [draft, setDraft] = useState<PolicyRule[]>([])
+  const [draft, setDraft] = useState<PolicyDraft[]>([])
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [nodes, setNodes] = useState<Node[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -84,7 +94,7 @@ export default function Policies() {
     void refreshGroupsAndNodes()
   }, [])
 
-  function updateRule(i: number, patch: Partial<PolicyRule>) {
+  function updateRule(i: number, patch: Partial<PolicyDraft>) {
     setDraft((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)))
   }
 
@@ -96,12 +106,13 @@ export default function Policies() {
     setDraft((prev) => [...prev, emptyRule()])
   }
 
+  const draftRules = draft.map(toRule)
   // Rules present in the last-fetched saved set but no longer in the
   // draft -- surfaced as an explicit warning before submit (story 21),
   // since PUT /admin/policies is a full replace, not an incremental
   // diff: silently dropping a row here really does remove that access.
   const removedRules = (saved ?? []).filter(
-    (s) => !draft.some((d) => ruleKey(d) === ruleKey(s)),
+    (s) => !draftRules.some((d) => ruleKey(d) === ruleKey(s)),
   )
 
   async function handleSave() {
@@ -114,7 +125,7 @@ export default function Policies() {
     setSaving(true)
     setError(null)
     try {
-      const cleaned = draft.filter((r) => r.group.trim() && r.node.trim())
+      const cleaned = draftRules.filter((r) => r.group.trim() && r.node.trim())
       await replacePolicies(cleaned)
       await refresh()
     } catch (err) {
@@ -189,15 +200,15 @@ export default function Policies() {
                       </td>
                       <td>
                         <input
-                          value={(r.methods ?? []).join(',')}
-                          onChange={(e) => updateRule(i, { methods: parseCommaList(e.target.value) })}
+                          value={r.methodsText ?? (r.methods ?? []).join(',')}
+                          onChange={(e) => updateRule(i, { methodsText: e.target.value })}
                           placeholder="all"
                         />
                       </td>
                       <td>
                         <input
-                          value={(r.tools ?? []).join(',')}
-                          onChange={(e) => updateRule(i, { tools: parseCommaList(e.target.value) })}
+                          value={r.toolsText ?? (r.tools ?? []).join(',')}
+                          onChange={(e) => updateRule(i, { toolsText: e.target.value })}
                           placeholder="all"
                         />
                       </td>
