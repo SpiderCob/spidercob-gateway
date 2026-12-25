@@ -23,10 +23,12 @@ before:
     # drift, not busywork. Flagged by Copilot's review on PR #50.
     - go mod tidy -diff
     # go:embed only captures what's on disk at compile time, so without
-    # this the released binary 404s on /ui/. The web build empties dist/,
-    # hence the touch to put the tracked placeholder back.
-    - make web
-    - touch internal/webui/dist/.gitkeep
+    # a built UI the released binary 404s on /ui/. release.yml builds it
+    # in its own step, away from the release tokens; this is the fallback
+    # for local runs, and drops those tokens before any npm code runs.
+    # The web build empties dist/, hence the touch to put the tracked
+    # placeholder back.
+    - sh -c '[ -f internal/webui/dist/index.html ] || { env -u GITHUB_TOKEN -u HOMEBREW_TAP_GITHUB_TOKEN make web && touch internal/webui/dist/.gitkeep; }'
 
 builds:
   - id: spidercob
