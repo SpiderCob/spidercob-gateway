@@ -209,12 +209,16 @@ rather than a cryptic "command not found."
   its `-version` output proves the `-X` ldflags genuinely fired (not the
   plain-`go build` `dev`/`none`/`unknown` default), the archive contains
   `README.md`/`LICENSE`, and `checksums.txt` verifies against the real
-  archive bytes. Deliberately does **not** exercise cosign signing —
+  archive bytes. It clears any previously built admin UI first, then runs
+  the released binary with an empty environment and fetches `/ui/` and
+  every asset it references, so the release config itself has to bundle
+  the UI. Deliberately does **not** exercise cosign signing —
   keyless signing needs a real GitHub Actions-issued OIDC token,
   unavailable locally; that half is proven for real instead by
   `.github/workflows/release.yml`'s separate PR-triggered snapshot job
   (`id-token: write`). Not part of `make ci-interop`/`make ci-docker` —
-  no Docker, no network, runs in `make ci`.
+  no Docker, runs in `make ci`; the UI build's `npm ci` needs the npm
+  registry or a warm cache.
 
 - **`run-e2e-connect.sh`** — issue #52's `spidercob connect` local
   sidecar: builds the real binary (`connect` is a subcommand of the same

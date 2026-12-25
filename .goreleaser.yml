@@ -22,6 +22,12 @@ before:
     # build/go test all require it), so this is a real guard against
     # drift, not busywork. Flagged by Copilot's review on PR #50.
     - go mod tidy -diff
+    # go:embed only captures what's on disk at compile time, so without
+    # a built UI the released binary 404s on /ui/. release.yml builds it
+    # in an unprivileged job and sets SKIP_WEB_BUILD=1; every other run
+    # rebuilds it here, without the release tokens. The web build empties
+    # dist/, hence the touch to put the tracked placeholder back.
+    - sh -c 'if [ "${SKIP_WEB_BUILD:-}" != "1" ]; then env -u GITHUB_TOKEN -u HOMEBREW_TAP_GITHUB_TOKEN make web && touch internal/webui/dist/.gitkeep; fi'
 
 builds:
   - id: spidercob
