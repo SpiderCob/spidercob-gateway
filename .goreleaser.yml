@@ -24,11 +24,10 @@ before:
     - go mod tidy -diff
     # go:embed only captures what's on disk at compile time, so without
     # a built UI the released binary 404s on /ui/. release.yml builds it
-    # in its own step, away from the release tokens; this is the fallback
-    # for local runs, and drops those tokens before any npm code runs.
-    # The web build empties dist/, hence the touch to put the tracked
-    # placeholder back.
-    - sh -c '[ -f internal/webui/dist/index.html ] || { env -u GITHUB_TOKEN -u HOMEBREW_TAP_GITHUB_TOKEN make web && touch internal/webui/dist/.gitkeep; }'
+    # in an unprivileged job and sets SKIP_WEB_BUILD=1; every other run
+    # rebuilds it here, without the release tokens. The web build empties
+    # dist/, hence the touch to put the tracked placeholder back.
+    - sh -c 'if [ "${SKIP_WEB_BUILD:-}" != "1" ]; then env -u GITHUB_TOKEN -u HOMEBREW_TAP_GITHUB_TOKEN make web && touch internal/webui/dist/.gitkeep; fi'
 
 builds:
   - id: spidercob

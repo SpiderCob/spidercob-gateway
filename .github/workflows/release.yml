@@ -24,7 +24,28 @@ env:
   IMAGE: ghcr.io/spidercob/spidercob-gateway
 
 jobs:
+  # The admin UI is built apart from the jobs that embed it, so npm
+  # dependency code never runs with release tokens or id-token: write.
+  build-web:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: make web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: admin-ui
+          path: internal/webui/dist
+          if-no-files-found: error
+
   release:
+    needs: build-web
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -39,13 +60,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-      # Built before GoReleaser so npm dependency code never runs with the
-      # release tokens in its environment.
-      - name: build admin UI
-        run: make web && touch internal/webui/dist/.gitkeep
+          name: admin-ui
+          path: internal/webui/dist
+      - run: touch internal/webui/dist/.gitkeep
       # Deliberately NOT pinning cosign-release here: the action's own
       # default (verified against this repo directly -- v3.0.6, at time
       # of writing) is the version its own install-verification logic is
@@ -87,6 +106,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          SKIP_WEB_BUILD: "1"
 
       # Container image (issue #51) -- the deliberately-deferred half of
       # #39's Docker packaging work, now closed out. Reuses the existing,
@@ -125,6 +145,7 @@ jobs:
         run: cosign sign --yes "${{ env.IMAGE }}@${{ steps.image.outputs.digest }}"
 
   snapshot-check:
+    needs: build-web
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -137,13 +158,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: '24'
-      # Built before GoReleaser so npm dependency code never runs with the
-      # release tokens in its environment.
-      - name: build admin UI
-        run: make web && touch internal/webui/dist/.gitkeep
+          name: admin-ui
+          path: internal/webui/dist
+      - run: touch internal/webui/dist/.gitkeep
       - uses: sigstore/cosign-installer@v3 # see the release job's comment above -- deliberately using the action's own tested default version
       - uses: goreleaser/goreleaser-action@v6
         with:
@@ -155,6 +174,8 @@ jobs:
           # to exist (automation/run-e2e-release.sh already covers
           # everything else locally, Docker-free, in make ci).
           args: release --snapshot --clean --skip=publish,homebrew
+        env:
+          SKIP_WEB_BUILD: "1"
 
   # Real, disposable push/pull/sign/verify round trip against the real
   # registry (issue #51) -- the container-image equivalent of
