@@ -102,17 +102,18 @@ spidercob probe --target https://api.example.com --type host --fail-on high
   See `spidercob probe --help` for all flags and defaults.
 - `--fail-on` sets the minimum severity for a failing check to affect the exit code:
   `info`, `low`, `medium`, `high` (default), `critical`, or `none`.
-  `none` disables only findings-based exits, not reachability or TLS errors.
+  `none` disables only findings-based exits, not aborted runs or other run errors.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | No failing check met the threshold and there was no fatal run error. |
+| 0 | Run completed and no failing check met the threshold. |
 | 1 | At least one check failed at or above the threshold. |
 | 2 | Invalid input or fatal local error (for example, writing the report failed). |
 | 3 | Target unreachable. |
 | 4 | TLS verification or handshake failed. |
+| 5 | Run aborted due to rate limiting (`aborted_rate_limited`), regardless of `--fail-on`. |
 
-The JSON report is still written for exits 1, 3 and 4. Check its top-level
+The JSON report is still written for exits 1, 3, 4 and 5. Check its top-level
 `status` to distinguish a completed run from a rate-limited partial report
 (`aborted_rate_limited`) or a failed run (`failed`).
 

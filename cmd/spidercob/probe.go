@@ -40,6 +40,11 @@ func runProbe(args []string) int {
 	fs.Var(&routes, "route", "allowlisted read-only relative route for web_api checks (repeatable)")
 	var objectRoutes multiFlag
 	fs.Var(&objectRoutes, "object-route", "allowlisted read-only relative object route for opt-in cross-account read check (repeatable)")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage of probe:")
+		fs.PrintDefaults()
+		fmt.Fprintf(fs.Output(), "\nRate-limited runs keep the partial JSON report and exit %d regardless of --fail-on.\n", probe.ExitIncomplete)
+	}
 
 	_ = fs.Parse(args)
 
