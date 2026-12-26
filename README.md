@@ -133,7 +133,11 @@ Point your client at the local URL it prints instead of the MCP server.
 Signed binaries for Linux and macOS (amd64/arm64) are on the
 [Releases page](https://github.com/SpiderCob/spidercob-gateway/releases), signed with Sigstore/cosign
 ([how to verify](docs/verify-release.md)). Container images (`ghcr.io/spidercob/spidercob-gateway`) start with the
-next release; Homebrew is coming.
+next release.
+
+Homebrew is not available yet: no formula has been published to
+[SpiderCob/homebrew-tap](https://github.com/SpiderCob/homebrew-tap). Until one is, download the tarball for your
+platform from the [latest release](https://github.com/SpiderCob/spidercob-gateway/releases/latest).
 
 ## Status
 
