@@ -8,6 +8,7 @@ const (
 	ExitError       = 2
 	ExitUnreachable = 3
 	ExitBadTLS      = 4
+	ExitIncomplete  = 5
 
 	FailOnNone    Severity = "none"
 	DefaultFailOn          = SeverityHigh
@@ -24,6 +25,9 @@ func ParseFailOn(value string) (Severity, error) {
 func (r *Report) ExitCode(failOn Severity) int {
 	if r.runExitCode != ExitOK {
 		return r.runExitCode
+	}
+	if r.Status == RunStatusAbortedRateLimited {
+		return ExitIncomplete
 	}
 	if failOn != FailOnNone {
 		threshold := severityRank(failOn)

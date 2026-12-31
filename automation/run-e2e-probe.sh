@@ -257,10 +257,39 @@ timeout_out="$("$work_dir/spidercob" probe -target "${fixture_base}/slow" -type 
 check_contains "timeout probe records error status on slow endpoint" "$timeout_out" '"status": "error"'
 
 echo "==> 6. Clean abort on 3 consecutive 429 responses"
-rl_out="$("$work_dir/spidercob" probe -target "${fixture_base}/ratelimit" -type host -env staging -rate-limit 10 -local -run-id e2e-429-1)"
+probe_rate_limited() {
+	"$work_dir/spidercob" probe -target "${fixture_base}/ratelimit" -type host -env staging -rate-limit 10 -local -run-id e2e-429-1 "$@"
+}
+
+rl_exit=0
+rl_out="$(probe_rate_limited)" || rl_exit=$?
+check "429 probe exits 5" "$rl_exit" "5"
 check_contains "429 probe aborts cleanly with aborted_rate_limited" "$rl_out" '"status": "aborted_rate_limited"'
 rl_statuses_valid="$(python3 -c 'import json, sys; results = json.load(sys.stdin)["results"]; print(bool(results) and all(r["status"] in {"pass", "fail", "unverified", "skipped", "error"} for r in results))' <<<"$rl_out")"
 check "429 probe records valid status for every result" "$rl_statuses_valid" "True"
+rl_results="$(python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+for result in report["results"]:
+    print(result["check_id"], result["status"])
+print(report["summary_counts"]["fail"], report["summary_counts"]["skipped"])
+' <<<"$rl_out")"
+check "429 stdout report preserves partial results and summary" "$rl_results" \
+	$'host.tls.certificate skipped\nhost.http.security_headers fail\nhost.http.banner_exposure skipped\n1 2'
+
+rl_file_exit=0
+probe_rate_limited --fail-on none --out "$work_dir/rate-limited.json" || rl_file_exit=$?
+check "429 probe exits 5 even with --fail-on none and --out" "$rl_file_exit" "5"
+rl_reports_match="$(python3 -c '
+import json, sys
+with open(sys.argv[1]) as f:
+    file_report = json.load(f)
+stdout_report = json.load(sys.stdin)
+for report in (file_report, stdout_report):
+    del report["started_at"], report["completed_at"]
+print(file_report == stdout_report)
+' "$work_dir/rate-limited.json" <<<"$rl_out")"
+check "429 --out report preserves the same partial JSON as stdout" "$rl_reports_match" "True"
 
 echo "==> 7. Probe help, route opt-in and exit codes"
 check_contains "global help lists probe" "$("$work_dir/spidercob" --help)" '  probe '

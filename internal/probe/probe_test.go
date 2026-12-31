@@ -244,12 +244,24 @@ func TestRateLimitAbortOnThree429s(t *testing.T) {
 	if hits.Load() != 3 {
 		t.Fatalf("hits = %d, want 3 consecutive 429s before abort", hits.Load())
 	}
+	for _, threshold := range []Severity{DefaultFailOn, FailOnNone, SeverityInfo} {
+		if code := rep.ExitCode(threshold); code != ExitIncomplete {
+			t.Errorf("ExitCode(%q) = %d, want %d", threshold, code, ExitIncomplete)
+		}
+	}
 	for _, result := range rep.Results {
 		switch result.Status {
 		case StatusPass, StatusFail, StatusUnverified, StatusSkipped, StatusError:
 		default:
 			t.Errorf("%s has invalid status %q", result.CheckID, result.Status)
 		}
+	}
+}
+
+func TestEmptyRateLimitedReportExitCode(t *testing.T) {
+	report := Report{Status: RunStatusAbortedRateLimited}
+	if code := report.ExitCode(DefaultFailOn); code != ExitIncomplete {
+		t.Errorf("empty aborted report exit code = %d, want %d", code, ExitIncomplete)
 	}
 }
 
