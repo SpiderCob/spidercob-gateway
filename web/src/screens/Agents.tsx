@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   createAgent,
@@ -48,9 +48,12 @@ export default function Agents() {
   const [snippet, setSnippet] = useState<string | null>(null)
   const [snippetExpiresIn, setSnippetExpiresIn] = useState<number | null>(null)
   const [snippetError, setSnippetError] = useState<string | null>(null)
+  const snippetRequest = useRef(0)
 
-  function resetSnippetState() {
-    setSelectedNode('')
+  function resetSnippetState(node = '') {
+    snippetRequest.current++
+    setSelectedNode(node)
+    setMintingSnippet(false)
     setSnippet(null)
     setSnippetExpiresIn(null)
     setSnippetError(null)
@@ -111,18 +114,21 @@ export default function Agents() {
 
   async function handleGenerateSnippet() {
     if (!justCreated || !selectedNode) return
+    const request = ++snippetRequest.current
     setMintingSnippet(true)
     setSnippetError(null)
     try {
       const token = await mintNodeToken(justCreated.client_id, justCreated.secret, selectedNode)
+      if (request !== snippetRequest.current) return
       setSnippet(buildMCPConfigSnippet(selectedNode, token.access_token))
       setSnippetExpiresIn(token.expires_in)
     } catch (err) {
+      if (request !== snippetRequest.current) return
       setSnippet(null)
       setSnippetExpiresIn(null)
       setSnippetError(err instanceof ApiError ? err.message : 'failed to generate a config snippet')
     } finally {
-      setMintingSnippet(false)
+      if (request === snippetRequest.current) setMintingSnippet(false)
     }
   }
 
@@ -162,7 +168,7 @@ export default function Agents() {
               <p>No nodes registered yet -- register one first to generate a snippet.</p>
             ) : (
               <div className="inline-form">
-                <select value={selectedNode} onChange={(e) => setSelectedNode(e.target.value)}>
+                <select value={selectedNode} onChange={(e) => resetSnippetState(e.target.value)}>
                   <option value="">choose a node…</option>
                   {nodes.map((n) => (
                     <option key={n.name} value={n.name}>
