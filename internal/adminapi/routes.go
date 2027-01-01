@@ -689,7 +689,7 @@ func (a *AdminAPI) listPolicies(w http.ResponseWriter, r *http.Request) {
 
 func (a *AdminAPI) replacePolicies(w http.ResponseWriter, r *http.Request) {
 	var reqs []policyRuleRequest
-	if err := json.NewDecoder(r.Body).Decode(&reqs); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&reqs); err != nil || reqs == nil {
 		writeAdminError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}

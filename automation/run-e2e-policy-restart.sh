@@ -92,6 +92,8 @@ start_gateway
 check "GET on fresh DB seeded from config" "$(get_policies)" "$allow"
 check "PUT invalid rule" "$(put_policies '[{"group":"admin","node":"echo","rule_type":"invalid"}]')" 400
 check "GET after rejected PUT" "$(get_policies)" "$allow"
+check "PUT JSON null" "$(put_policies 'null')" 400
+check "GET after rejected null PUT" "$(get_policies)" "$allow"
 stop_gateway
 write_config configured "$deny"
 start_gateway

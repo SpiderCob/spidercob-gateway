@@ -520,6 +520,41 @@ func TestReplacePolicies_Succeeds(t *testing.T) {
 	}
 }
 
+func TestReplacePolicies_RequiresArray(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantCode int
+		wantRows int
+	}{
+		{name: "null", body: "null", wantCode: 400, wantRows: 1},
+		{name: "object", body: "{}", wantCode: 400, wantRows: 1},
+		{name: "empty array", body: "[]", wantCode: 204, wantRows: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, s := newTestAdminAPI(t, validAdminAuthn(), adminIntrospector())
+			ctx := context.Background()
+			group, err := s.CreateGroup(ctx, "engineering")
+			if err != nil {
+				t.Fatalf("CreateGroup: %v", err)
+			}
+			if err := s.ReplacePolicies(ctx, []store.NewPolicy{
+				{GroupID: group.ID, Node: "jira", RuleType: store.PolicyAllow},
+			}); err != nil {
+				t.Fatalf("ReplacePolicies: %v", err)
+			}
+
+			rec := fullyAuthedRequest(api, "PUT", "/admin/policies", []byte(tc.body))
+			if rec.Code != tc.wantCode {
+				t.Errorf("status = %d, want %d, body = %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if got, err := s.AllPolicies(ctx); err != nil || len(got) != tc.wantRows || (tc.wantRows == 1 && got[0].Node != "jira") {
+				t.Errorf("AllPolicies = %+v, err = %v; want %d original rules", got, err, tc.wantRows)
+			}
+		})
+	}
+}
+
 func TestReplacePolicies_UnknownGroupRejected(t *testing.T) {
 	api, _ := newTestAdminAPI(t, validAdminAuthn(), adminIntrospector())
 	body, _ := json.Marshal([]policyRuleRequest{
