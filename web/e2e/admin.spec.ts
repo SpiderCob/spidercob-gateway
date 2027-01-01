@@ -70,6 +70,95 @@ test.describe('signed-in admin', () => {
     })
   }
 
+  test.describe('agent config snippet', () => {
+    let secondNode = ''
+
+    test.beforeEach(async ({ page }) => {
+      secondNode = ''
+      await openTab(page, 'Nodes')
+      secondNode = `ui-node-${randomUUID()}`
+      const registered = await page.request.post('/admin/nodes', {
+        data: { name: secondNode, transport: 'stdio', command: './echoserver' },
+      })
+      expect(registered.status()).toBe(201)
+      await openTab(page, 'Agents')
+      await page.getByPlaceholder('new agent name').fill(`ui-snippet-${randomUUID()}`)
+      await page.getByRole('button', { name: 'Create agent', exact: true }).click()
+    })
+
+    test.afterEach(async ({ page }) => {
+      if (!secondNode) return
+      const deleted = await page.request.delete(`/admin/nodes/${secondNode}`)
+      expect([204, 404]).toContain(deleted.status())
+    })
+
+    test('clears the snippet and copy button when switching nodes', async ({ page }) => {
+      const node = page.getByRole('combobox')
+      const generate = page.getByRole('button', { name: 'Generate config snippet', exact: true })
+      const copy = page.getByRole('button', { name: 'Copy snippet', exact: true })
+      const snippet = page.locator('.config-snippet pre')
+      const expiry = page.getByText(/This token expires in/)
+      await node.selectOption('echo')
+      await generate.click()
+      await expect(copy).toBeVisible()
+      await expect(expiry).toBeVisible()
+
+      await node.selectOption(secondNode)
+      await expect(copy).toHaveCount(0)
+      await expect(snippet).toHaveCount(0)
+      await expect(expiry).toHaveCount(0)
+
+      await generate.click()
+      await expect(snippet).toContainText(`/mcp/${secondNode}/`)
+    })
+
+    test('clears a token error when switching nodes', async ({ page }) => {
+      const node = page.getByRole('combobox')
+      await node.selectOption(secondNode)
+      const deleted = await page.request.delete(`/admin/nodes/${secondNode}`)
+      expect(deleted.status()).toBe(204)
+      await page.getByRole('button', { name: 'Generate config snippet', exact: true }).click()
+      const error = page.getByText('resource must name a registered node')
+      await expect(error).toBeVisible()
+
+      await node.selectOption('echo')
+      await expect(error).toHaveCount(0)
+    })
+
+    test('ignores a token response that arrives after switching nodes', async ({ page }) => {
+      const node = page.getByRole('combobox')
+      const generate = page.getByRole('button', { name: 'Generate config snippet', exact: true })
+      const copy = page.getByRole('button', { name: 'Copy snippet', exact: true })
+      let releaseResponse!: () => void
+      const holdResponse = new Promise<void>((resolve) => { releaseResponse = resolve })
+      await page.route('**/token', async (route) => {
+        const response = await route.fetch()
+        await holdResponse
+        await route.fulfill({ response })
+      }, { times: 1 })
+
+      const tokenFinished = page.waitForEvent('requestfinished', {
+        predicate: (request) => new URL(request.url()).pathname === '/token',
+      })
+      await node.selectOption('echo')
+      try {
+        await generate.click()
+        await expect(page.getByRole('button', { name: 'Generating…', exact: true })).toBeDisabled()
+        await node.selectOption(secondNode)
+      } finally {
+        releaseResponse()
+      }
+
+      const response = await (await tokenFinished).response()
+      expect(response?.status()).toBe(200)
+      // Allow the browser to process the response and paint any resulting snippet.
+      await page.evaluate(() => new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await expect(generate).toBeEnabled()
+      await expect(copy).toHaveCount(0)
+    })
+  })
+
   test('creates a group, manages membership and deletes it', async ({ page }) => {
     await openTab(page, 'Groups')
     const name = `ui-group-${randomUUID()}`
