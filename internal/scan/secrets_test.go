@@ -49,6 +49,12 @@ func TestSecretRedaction_ExpandedPatterns(t *testing.T) {
 			wantAbsent: "github_pat_11ABCDEFG0",
 		},
 		{
+			name:       "github fine-grained personal access token without gh",
+			body:       "Authorization: github_pat_" + strings.Repeat("0", 22),
+			wantKind:   "github-token",
+			wantAbsent: "github_pat_",
+		},
+		{
 			name:       "postgres connection string with embedded credentials",
 			body:       `DATABASE_URL=postgres://appuser:s3cr3tPass@db.internal.example.com:5432/prod`,
 			wantKind:   "db-connection-string",
@@ -74,6 +80,16 @@ func TestSecretRedaction_ExpandedPatterns(t *testing.T) {
 			if !strings.Contains(string(out), "[REDACTED:"+c.wantKind+"]") {
 				t.Fatalf("redaction must be structural and name %q, got: %s", c.wantKind, out)
 			}
+			padding := strings.Repeat("\n", defaultWindowMargin)
+			body := []byte(padding + c.body + padding)
+			want := padding + string(out) + padding
+			for split := len(padding); split <= len(padding)+len(c.body); split++ {
+				w := NewSecretScanner().NewResponseWindow()
+				streamed, verdicts := feedAll(w, body[:split], body[split:])
+				if string(streamed) != want || len(verdicts) != 1 || verdicts[0] != v {
+					t.Fatalf("split at %d: got %q (%+v), want %q (%+v)", split-len(padding), strings.TrimSpace(string(streamed)), verdicts, strings.TrimSpace(want), v)
+				}
+			}
 		})
 	}
 }
@@ -94,6 +110,10 @@ func TestSecretRedaction_ExpandedPatternsDoNotFalsePositive(t *testing.T) {
 			out, v := NewSecretScanner().ScanResponse([]byte(body))
 			if v.Action != Allow {
 				t.Fatalf("expected allow for non-secret text, got %s (detail=%s, out=%s)", v.Action, v.Detail, out)
+			}
+			streamed, verdicts := feedAll(NewSecretScanner().NewResponseWindow(), []byte(body))
+			if string(streamed) != body || len(verdicts) != 0 {
+				t.Fatalf("stream changed non-secret text: got %q (%+v), want %q", streamed, verdicts, body)
 			}
 		})
 	}
