@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -10,26 +11,26 @@ import (
 // injection heuristics are commodity patterns — the modular Scanner interface
 // exists precisely so these can be replaced by better detectors over time.
 
-var secretPatterns = map[string]*regexp.Regexp{
-	"aws-access-key":    regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
-	"gcp-api-key":       regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`),
-	"private-key-block": regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
-	"jwt":               regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
-	"slack-token":       regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`),
+var secretPatterns = map[string]patternRule{
+	"aws-access-key":    {requiredLiteral: "AKIA", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	"gcp-api-key":       {requiredLiteral: "AIza", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	"private-key-block": {requiredLiteral: "-----BEGIN ", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	"jwt":               {requiredLiteral: "eyJ", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
+	"slack-token":       {requiredLiteral: "xox", re: regexp.MustCompile(`\bxox[baprs]-[0-9A-Za-z-]{10,}\b`)},
 
 	// Phase 3c (issue #11 story 5) -- expanded beyond the original five,
 	// still deliberately Gitleaks-derived rather than invented from
 	// scratch (design doc §7).
-	"azure-storage-key": regexp.MustCompile(`\bAccountKey=[A-Za-z0-9+/]{86}==`),
+	"azure-storage-key": {requiredLiteral: "AccountKey=", re: regexp.MustCompile(`\bAccountKey=[A-Za-z0-9+/]{86}==`)},
 	// sk_/rk_ live or test secret keys only -- pk_ (publishable) keys are
 	// meant to be public and must not be flagged.
-	"stripe-key": regexp.MustCompile(`\b(sk|rk)_(live|test)_[A-Za-z0-9]{16,}\b`),
+	"stripe-key": {requiredLiteral: "_", re: regexp.MustCompile(`\b(sk|rk)_(live|test)_[A-Za-z0-9]{16,}\b`)},
 	// Classic PATs (ghp_) are a fixed 36-char suffix; fine-grained PATs
 	// (github_pat_) are longer and underscore-delimited.
-	"github-token": regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b`),
+	"github-token": {requiredLiteral: "_", re: regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b`)},
 	// Only a connection string with embedded user:password credentials is
 	// a secret -- a bare host/port/db URI with no credentials is not.
-	"db-connection-string": regexp.MustCompile(`\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/]+:[^@\s]+@[^\s]+`),
+	"db-connection-string": {requiredLiteral: "://", re: regexp.MustCompile(`\b(postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:\s/]+:[^@\s]+@[^\s]+`)},
 }
 
 type SecretScanner struct{}
@@ -46,7 +47,8 @@ func (s *SecretScanner) ScanRequest(body []byte) Verdict {
 
 func (s *SecretScanner) ScanResponse(body []byte) ([]byte, Verdict) {
 	v := Verdict{Action: Allow, Scanner: s.Name()}
-	for name, re := range secretPatterns {
+	for name, rule := range secretPatterns {
+		re := rule.re
 		if re.Match(body) {
 			body = re.ReplaceAll(body, []byte(fmt.Sprintf("[REDACTED:%s]", name)))
 			v = Verdict{Action: Redact, Scanner: s.Name(), Detail: name}
@@ -60,8 +62,9 @@ func (s *SecretScanner) ScanResponse(body []byte) ([]byte, Verdict) {
 // exact same pattern set as ScanResponse above.
 func (s *SecretScanner) NewResponseWindow() ResponseWindow {
 	rules := make([]patternRule, 0, len(secretPatterns))
-	for name, re := range secretPatterns {
-		rules = append(rules, patternRule{name: name, re: re})
+	for name, rule := range secretPatterns {
+		rule.name = name
+		rules = append(rules, rule)
 	}
 	sort.Slice(rules, func(i, j int) bool { return rules[i].name < rules[j].name })
 	return &windowedRedactor{scanner: s.Name(), margin: defaultWindowMargin, rules: rules}
@@ -113,6 +116,10 @@ func (s *InjectionScanner) ScanResponse(body []byte) ([]byte, Verdict) {
 // out (issue #61) so the windowed path can't drift from the buffered
 // one.
 func injectionResponseMatch(buf []byte) (matched bool, detail string) {
+	// Every response pattern requires an ASCII space, which normalization never inserts.
+	if bytes.IndexByte(buf, ' ') < 0 {
+		return false, ""
+	}
 	normalized := normalizeForDetection(buf)
 	for _, re := range injectionPatterns {
 		if re.Match(normalized) {

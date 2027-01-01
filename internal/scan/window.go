@@ -38,10 +38,11 @@ const defaultWindowMargin = 512
 // nil means build "[REDACTED:<name>]" per match, the shape
 // SecretScanner's own (buffered) ScanResponse already uses.
 type patternRule struct {
-	name      string
-	re        *regexp.Regexp
-	accept    func(match []byte) bool
-	redaction []byte
+	name            string
+	re              *regexp.Regexp
+	requiredLiteral string // if set, must occur verbatim in every match
+	accept          func(match []byte) bool
+	redaction       []byte
 }
 
 type matchSpan struct {
@@ -61,6 +62,9 @@ type matchSpan struct {
 func findMatches(rules []patternRule, buf []byte) []matchSpan {
 	var spans []matchSpan
 	for _, r := range rules {
+		if r.requiredLiteral != "" && !bytes.Contains(buf, []byte(r.requiredLiteral)) {
+			continue
+		}
 		for _, loc := range r.re.FindAllIndex(buf, -1) {
 			start, end := loc[0], loc[1]
 			if r.accept != nil && !r.accept(buf[start:end]) {

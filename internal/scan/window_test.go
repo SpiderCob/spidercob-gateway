@@ -52,6 +52,29 @@ func feedAll(w ResponseWindow, chunks ...[]byte) (out []byte, verdicts []Verdict
 	return buf.Bytes(), verdicts
 }
 
+func BenchmarkDefaultResponseWindow_LowEntropy(b *testing.B) {
+	const streamBytes = 10 << 20
+	chunk := bytes.Repeat([]byte{'x'}, 32<<10)
+	chain := DefaultWithPII(PIIConfig{})
+	b.SetBytes(streamBytes)
+	b.ReportAllocs()
+	for b.Loop() {
+		w, _ := chain.NewResponseWindow()
+		var written int
+		for offset := 0; offset < streamBytes; offset += len(chunk) {
+			out, verdicts := w.Feed(chunk)
+			if len(verdicts) != 0 {
+				b.Fatalf("unexpected verdicts: %+v", verdicts)
+			}
+			written += len(out)
+		}
+		out, verdicts := w.Flush()
+		if written+len(out) != streamBytes || len(verdicts) != 0 {
+			b.Fatalf("wrote %d bytes, verdicts: %+v", written+len(out), verdicts)
+		}
+	}
+}
+
 func TestSecretScanner_WindowRedactsWholeSecretInOneChunk(t *testing.T) {
 	s := NewSecretScanner()
 	w := s.NewResponseWindow()
