@@ -114,16 +114,19 @@ test.describe('signed-in admin', () => {
     await page.getByRole('button', { name: 'List', exact: true }).click()
     await page.getByRole('button', { name: 'Add rule' }).click()
     const draft = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }) }).last()
-    const [group, node, methods] = [0, 1, 2].map((index) => draft.getByRole('textbox').nth(index))
+    const [group, node, methods, tools] = [0, 1, 2, 3].map((index) => draft.getByRole('textbox').nth(index))
     await group.fill('admin')
     await node.fill('echo')
-    await methods.fill('tools/list')
+    await methods.pressSequentially('tools/list,tools/call,')
+    await tools.pressSequentially('first, second,')
+    await expect(methods).toHaveValue('tools/list,tools/call,')
+    await expect(tools).toHaveValue('first, second,')
     await save.click()
 
     await matrix.click()
     await adminRow.getByRole('cell', { name: 'partial', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'admin → echo' })).toBeVisible()
-    await expect(page.getByRole('listitem')).toContainText('allow — methods: tools/list, tools: all')
+    await expect(page.getByRole('listitem')).toContainText('allow — methods: tools/list, tools/call, tools: first, second')
     await page.getByRole('button', { name: 'Edit in list view' }).click()
     const persisted = page.getByRole('row').filter({ has: page.locator('input[value="admin"]') })
     await persisted.getByRole('button', { name: 'Remove' }).click()
@@ -133,6 +136,47 @@ test.describe('signed-in admin', () => {
     await matrix.click()
     await expect(adminRow.getByRole('cell', { name: 'partial', exact: true })).toHaveCount(0)
     await expect(adminRow.getByRole('cell', { name: '—', exact: true })).toBeVisible()
+  })
+
+  test('omits empty policy restrictions and keeps the draft when saving fails', async ({ page }) => {
+    const existingRule = {
+      group: 'session-fixtures',
+      node: 'echo',
+      rule_type: 'allow',
+      methods: ['initialize'],
+      tools: ['one,two'],
+    }
+    await page.route('**/admin/policies', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ json: [existingRule] })
+      } else {
+        await route.fulfill({ status: 500, json: { error: { message: 'Policy save failed' } } })
+      }
+    })
+    await openTab(page, 'Policies')
+    await page.getByRole('button', { name: 'Add rule' }).click()
+    const draft = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }) }).last()
+    const [group, node, methods, tools] = [0, 1, 2, 3].map((index) => draft.getByRole('textbox').nth(index))
+    await group.fill('admin')
+    await node.fill('echo')
+    await methods.pressSequentially(', ,')
+    await tools.pressSequentially(' ,')
+    await page.getByRole('button', { name: 'Matrix', exact: true }).click()
+    await page.getByRole('button', { name: 'List', exact: true }).click()
+    await expect(methods).toHaveValue(', ,')
+    await expect(tools).toHaveValue(' ,')
+
+    const submitted = page.waitForRequest((request) =>
+      request.method() === 'PUT' && new URL(request.url()).pathname === '/admin/policies')
+    await page.getByRole('button', { name: 'Save policy set' }).click()
+    expect((await submitted).postDataJSON()).toEqual([existingRule, {
+      group: 'admin',
+      node: 'echo',
+      rule_type: 'allow',
+    }])
+    await expect(page.getByText('Policy save failed')).toBeVisible()
+    await expect(methods).toHaveValue(', ,')
+    await expect(tools).toHaveValue(' ,')
   })
 
   test('registers, lists and deletes a node', async ({ page }) => {
