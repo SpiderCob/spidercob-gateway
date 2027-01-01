@@ -79,7 +79,13 @@ rag_tok = os.environ["E2E_RAG_TOK"]
 portal_key = os.environ["E2E_PORTAL_KEY"]
 upload_grant = os.environ["E2E_UPLOAD_GRANT"]
 
-state = {"mcp_tools_call_seen": False, "uploaded_runs": [], "uploaded_bodies": []}
+state = {
+    "mcp_tools_call_seen": False,
+    "uploaded_runs": [],
+    "uploaded_bodies": [],
+    "mismatch_target_requests": 0,
+    "failed_upload_body": None,
+}
 lock = threading.Lock()
 
 def save_state():
@@ -88,6 +94,15 @@ def save_state():
             json.dump(state, f)
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        if self.path.startswith(("/requested-target", "/authorized-target")):
+            with lock:
+                state["mismatch_target_requests"] += 1
+            save_state()
+        return True
+
     def _read_body(self):
         n = int(self.headers.get("Content-Length", "0"))
         return self.rfile.read(n) if n > 0 else b""
@@ -162,15 +177,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'{"detail":"target unverified"}')
             return
 
-        if self.path == "/api/v1/prove/targets/tgt-verified/runs":
+        if self.path in (
+            "/api/v1/prove/targets/tgt-verified/runs",
+            "/api/v1/prove/targets/tgt-mismatch/runs",
+            "/api/v1/prove/targets/tgt-upload-error/runs",
+        ):
             if self.headers.get("Authorization") != "Bearer " + portal_key:
                 self.send_response(401)
                 self.end_headers()
                 return
+            authorization = {"run_id": "run-e2e-99", "upload_token": upload_grant}
+            if self.path == "/api/v1/prove/targets/tgt-mismatch/runs":
+                authorization["target_url"] = f"http://127.0.0.1:{port}/authorized-target"
+            elif self.path == "/api/v1/prove/targets/tgt-upload-error/runs":
+                authorization["run_id"] = "run-upload-error"
+                authorization["target_url"] = json.loads(raw)["target_url"]
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"run_id": "run-e2e-99", "upload_token": upload_grant}).encode())
+            self.wfile.write(json.dumps(authorization).encode())
             return
 
         self.send_response(404)
@@ -178,6 +203,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_PUT(self):
         raw = self._read_body()
+        if self.path == "/api/v1/prove/runs/run-upload-error/report":
+            if self.headers.get("Authorization") != "Bearer " + upload_grant:
+                self.send_response(401)
+                self.end_headers()
+                return
+            with lock:
+                state["failed_upload_body"] = raw.decode("utf-8")
+            save_state()
+            self.send_error(500, "fixture ingestion failed")
+            return
         if self.path == "/api/v1/prove/runs/run-e2e-99/report":
             if self.headers.get("Authorization") != "Bearer " + upload_grant:
                 self.send_response(401)
@@ -251,6 +286,46 @@ check_contains "MCP probe never called tools/call" "$state_json" '"mcp_tools_cal
 check_contains "Portal received uploaded run" "$state_json" '"run-e2e-99"'
 check_not_contains "Uploaded report has no raw AWS key" "$state_json" "AKIAIOSFODNN7EXAMPLE"
 check_not_contains "Uploaded report has no raw RAG token" "$state_json" "$rag_tok"
+
+echo "==> 5. Portal authorization for a different target is rejected before target contact"
+mismatch_rc=0
+mismatch_err="$(SPIDERCOB_API_KEY="$portal_key" "$work_dir/spidercob" probe \
+	--target "${fixture_base}/requested-target" --local \
+	--upload --portal-url "${fixture_base}" --target-id "tgt-mismatch" 2>&1)" || mismatch_rc=$?
+check "mismatched authorization exits with an error" "$mismatch_rc" "2"
+check_contains "error identifies the target mismatch" "$mismatch_err" "does not match -target"
+target_requests="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["mismatch_target_requests"])' "$work_dir/state.json")"
+check "neither target received a request" "$target_requests" "0"
+
+echo "==> 6. Portal HTTP 500 leaves the full JSON report on disk"
+report_path="$work_dir/report.json"
+report_target="http://report-target.invalid./"
+upload_rc=0
+upload_err="$(SPIDERCOB_API_KEY="$portal_key" "$work_dir/spidercob" probe \
+	--target "$report_target" --max-duration 5s --upload --portal-url "${fixture_base}" \
+	--target-id "tgt-upload-error" --out "$report_path" 2>&1)" || upload_rc=$?
+check "upload failure exits with an error" "$upload_rc" "2"
+check_contains "error identifies the rejected ingestion" "$upload_err" "portal report upload failed (HTTP 500)"
+report_intact="no"
+if python3 - "$report_path" "$work_dir/state.json" "$report_target" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+report_path, state_path, target = sys.argv[1:]
+file_bytes = pathlib.Path(report_path).read_bytes()
+attempted = json.loads(pathlib.Path(state_path).read_text())["failed_upload_body"]
+report = json.loads(file_bytes)
+assert report["schema_version"] == "1.0"
+assert report["run_id"] == "run-upload-error"
+assert report["target_url"] == target
+assert report["status"] == "failed"
+assert file_bytes == attempted.encode("utf-8") + b"\n"
+PYEOF
+then
+	report_intact="yes"
+fi
+check "local JSON report exactly matches the attempted upload" "$report_intact" "yes"
 
 echo
 echo "e2e probe mcp/rag: ${pass} passed, ${fail} failed"

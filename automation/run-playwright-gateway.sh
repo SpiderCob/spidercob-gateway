@@ -45,7 +45,8 @@ cat >"$work_dir/config.json" <<EOF
     }
   ],
   "policies": [
-    { "group": "session-fixtures", "node": "echo", "rule_type": "allow", "methods": ["initialize"] }
+    { "group": "session-fixtures", "node": "echo", "rule_type": "allow", "methods": ["initialize"] },
+    { "group": "session-fixtures", "node": "failing", "rule_type": "allow", "methods": ["initialize"] }
   ]
 }
 EOF

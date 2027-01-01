@@ -1,4 +1,12 @@
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { expect, test, type Page } from '@playwright/test'
 
 const username = 'e2e-admin'
@@ -40,6 +48,83 @@ test('local sign-in rejects a wrong password, persists across reload and logs ou
   await expect(signInButton).toBeVisible()
   await page.reload()
   await expect(signInButton).toBeVisible()
+})
+
+test('keeps policy edits after restarting the gateway with the same database', async ({ page, request }) => {
+  const workDir = await mkdtemp(join(tmpdir(), 'gateway-ui-restart-'))
+  const binary = join(workDir, 'spidercob')
+  let stopGateway: (() => Promise<void>) | undefined
+  try {
+    const listener = createServer().listen(0, '127.0.0.1')
+    await once(listener, 'listening')
+    const address = listener.address()
+    await new Promise<void>((resolve, reject) => {
+      listener.close((error) => error ? reject(error) : resolve())
+    })
+    if (!address || typeof address === 'string') throw new Error('missing fixture port')
+
+    const listen = `127.0.0.1:${address.port}`
+    const baseURL = `http://${listen}`
+    const startGateway = async () => {
+      const gateway = spawn(binary, ['-config', 'config.json'], { cwd: workDir, stdio: ['ignore', 'ignore', 'pipe'] })
+      let logs = ''
+      gateway.stderr.on('data', (chunk) => { logs += chunk })
+      gateway.on('error', (error) => { logs += error.message })
+      const closed = new Promise<void>((resolve) => { gateway.once('close', () => resolve()) })
+      stopGateway = async () => {
+        gateway.kill('SIGTERM')
+        await closed
+      }
+      await expect.poll(async () => {
+        if (gateway.exitCode !== null || !gateway.pid) return logs
+        try {
+          return (await request.get(`${baseURL}/readyz`, { timeout: 1000 })).status()
+        } catch {
+          return 'not ready'
+        }
+      }).toBe(200)
+    }
+    await writeFile(join(workDir, 'users.csv'), `username,password,groups\n${username},${password},admin\n`)
+    await writeFile(join(workDir, 'config.json'), JSON.stringify({
+      listen,
+      issuer: baseURL,
+      store_db_path: 'spidercob.db',
+      local_admin_group: 'admin',
+      seed_users_csv_path: 'users.csv',
+      nodes: [{ name: 'echo', transport: 'streamable_http', upstream_url: `${baseURL}/missing-upstream` }],
+      policies: [{ group: 'admin', node: 'echo', rule_type: 'allow', methods: ['initialize'] }],
+    }))
+    await promisify(execFile)('go', ['build', '-o', binary, './cmd/spidercob'], {
+      cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    })
+
+    const openPolicies = async () => {
+      await page.goto(`${baseURL}/ui/`)
+      await signIn(page)
+      await openTab(page, 'Policies')
+    }
+    const methods = page.getByRole('row')
+      .filter({ has: page.locator('input[value="admin"]') }).getByRole('textbox').nth(2)
+
+    await startGateway()
+    await openPolicies()
+    await expect(methods).toHaveValue('initialize')
+    await methods.fill('tools/list')
+    const saved = page.waitForResponse((response) =>
+      response.request().method() === 'PUT' && new URL(response.url()).pathname === '/admin/policies')
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('button', { name: 'Save policy set' }).click()
+    expect((await saved).status()).toBe(204)
+
+    await stopGateway?.()
+    await page.context().clearCookies()
+    await startGateway()
+    await openPolicies()
+    await expect(methods).toHaveValue('tools/list')
+  } finally {
+    await stopGateway?.()
+    await rm(workDir, { recursive: true, force: true })
+  }
 })
 
 test.describe('signed-in admin', () => {
@@ -227,6 +312,45 @@ test.describe('signed-in admin', () => {
     await expect(row.getByRole('cell', { name: 'agent:agt-ui-session', exact: true })).toBeVisible()
     await row.getByRole('button', { name: 'Kill' }).click()
     await expect(empty).toBeVisible()
+  })
+
+  test('keeps Sessions empty after an upstream rejects MCP initialize', async ({ page, request }) => {
+    await openTab(page, 'Sessions')
+    const empty = page.getByText('No sessions currently live.')
+    await expect(empty).toBeVisible()
+
+    const node = await page.request.post('/admin/nodes', {
+      data: {
+        name: 'failing',
+        transport: 'streamable_http',
+        upstream_url: new URL('/missing-upstream', page.url()).href,
+      },
+    })
+    expect(node.status()).toBe(201)
+    try {
+      const token = await request.post('/token', {
+        form: {
+          grant_type: 'client_credentials',
+          client_id: 'agt-ui-session',
+          client_secret: 'local-session-fixture',
+          resource: 'failing',
+        },
+      })
+      expect(token.status()).toBe(200)
+      const { access_token: accessToken } = await token.json()
+      const initialize = await request.post('/mcp/failing/', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        data: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      })
+      expect(initialize.status()).toBe(404)
+      expect(await initialize.text()).toContain('404 page not found')
+
+      await openTab(page, 'Agents')
+      await openTab(page, 'Sessions')
+      await expect(empty).toBeVisible()
+    } finally {
+      expect((await page.request.delete('/admin/nodes/failing')).status()).toBe(204)
+    }
   })
 
   test('shows an admin action and its actor and resource in Audit', async ({ page }) => {
