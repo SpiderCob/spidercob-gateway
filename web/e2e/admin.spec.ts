@@ -286,6 +286,34 @@ test.describe('signed-in admin', () => {
     await expect(row).toHaveCount(0)
   })
 
+  for (const [text, expected] of [
+    ['--one --two', ['--one', '--two']],
+    ['--config "my file.json"', ['--config', 'my file.json']],
+    [`--label 'two  spaces' ""`, ['--label', 'two  spaces', '']],
+  ] as const) {
+    test(`preserves and stores stdio args: ${text}`, async ({ page }) => {
+      await openTab(page, 'Nodes')
+      const name = `ui-node-${randomUUID()}`
+      await page.getByPlaceholder('node name').fill(name)
+      await page.getByRole('combobox').selectOption('stdio')
+      await page.getByPlaceholder('command', { exact: true }).fill('./echoserver')
+      const args = page.getByPlaceholder('args (space-separated)')
+      await args.pressSequentially(text)
+      await expect.soft(args).toHaveValue(text)
+      await page.getByRole('button', { name: 'Register node' }).click()
+      const row = rowWithCell(page, name)
+      await expect(row).toBeVisible()
+
+      const response = await page.request.get('/admin/nodes')
+      expect(response.ok()).toBe(true)
+      expect(await response.json()).toContainEqual(expect.objectContaining({ name, args: expected }))
+      await row.getByRole('button', { name: 'Delete' }).click()
+      await expect(args).toHaveCount(0)
+      await page.getByRole('combobox').selectOption('stdio')
+      await expect(args).toHaveValue('')
+    })
+  }
+
   test('lists and kills a real MCP session', async ({ page, request }) => {
     await openTab(page, 'Sessions')
     const empty = page.getByText('No sessions currently live.')

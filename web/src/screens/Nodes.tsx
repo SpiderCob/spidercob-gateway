@@ -1,14 +1,39 @@
 import { useEffect, useState } from 'react'
 import { ApiError, createNode, deleteNode, listNodes, type CreateNodeInput, type Node, type Transport } from '../api'
 
-function emptyDraft(): CreateNodeInput {
-  return { name: '', transport: 'streamable_http' }
+type NodeDraft = Omit<CreateNodeInput, 'args'> & { argsText: string }
+
+function emptyDraft(): NodeDraft {
+  return { name: '', transport: 'streamable_http', argsText: '' }
+}
+
+function parseArgs(text: string): string[] | null {
+  const args: string[] = []
+  let arg: string | null = null
+  let quote: '"' | "'" | null = null
+  for (const char of text) {
+    if (quote !== null) {
+      if (char === quote) quote = null
+      else arg = (arg ?? '') + char
+    } else if (char === '"' || char === "'") {
+      quote = char
+      arg ??= ''
+    } else if (/\s/.test(char)) {
+      if (arg !== null) args.push(arg)
+      arg = null
+    } else {
+      arg = (arg ?? '') + char
+    }
+  }
+  if (quote !== null) return null
+  if (arg !== null) args.push(arg)
+  return args
 }
 
 export default function Nodes() {
   const [nodes, setNodes] = useState<Node[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [draft, setDraft] = useState<CreateNodeInput>(emptyDraft())
+  const [draft, setDraft] = useState<NodeDraft>(emptyDraft())
   const [creating, setCreating] = useState(false)
 
   async function refresh() {
@@ -38,6 +63,11 @@ export default function Nodes() {
       setError('stdio nodes need a command')
       return
     }
+    const args = draft.transport === 'stdio' ? parseArgs(draft.argsText) : []
+    if (args === null) {
+      setError('stdio args contain an unclosed quote')
+      return
+    }
     // Send a trimmed, transport-scoped payload rather than the raw draft:
     // draft.name passing this function's own non-empty check doesn't mean
     // it's free of leading/trailing whitespace (the backend's
@@ -57,7 +87,7 @@ export default function Nodes() {
             name,
             transport: 'stdio',
             command,
-            args: draft.args,
+            args: args.length > 0 ? args : undefined,
             pin_refresh_interval_seconds: draft.pin_refresh_interval_seconds,
           }
     setCreating(true)
@@ -119,13 +149,8 @@ export default function Nodes() {
               placeholder="command"
             />
             <input
-              value={(draft.args ?? []).join(' ')}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  args: e.target.value ? e.target.value.split(' ').filter(Boolean) : undefined,
-                }))
-              }
+              value={draft.argsText}
+              onChange={(e) => setDraft((d) => ({ ...d, argsText: e.target.value }))}
               placeholder="args (space-separated)"
             />
           </>
