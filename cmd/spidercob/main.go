@@ -304,9 +304,16 @@ func main() {
 	cfgPath := flag.String("config", "config.json", "path to gateway config file")
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
+		out := flag.CommandLine.Output()
+		fmt.Fprintf(out, "Usage of %s:\n", os.Args[0])
+		fmt.Fprintln(out, "  spidercob [-config path]     Serve the gateway (default)")
+		fmt.Fprintln(out, "  spidercob -version           Print version information and exit")
+		fmt.Fprintln(out, "  spidercob <command> [flags]  Run a command")
+		fmt.Fprintln(out, "\nCommands:")
+		fmt.Fprintln(out, "  connect  Run a local proxy that mints and refreshes gateway tokens (see spidercob connect --help)")
+		fmt.Fprintln(out, "  probe    Run read-only security checks (see spidercob probe --help)")
+		fmt.Fprintln(out, "\nFlags:")
 		flag.PrintDefaults()
-		fmt.Fprintln(flag.CommandLine.Output(), "\nCommands:\n  probe    Run read-only security checks (see spidercob probe --help)")
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
@@ -315,6 +322,14 @@ func main() {
 		}
 	}
 	flag.Parse()
+
+	// Commands are dispatched above, so any positional argument left here
+	// is unknown.
+	if flag.NArg() > 0 {
+		fmt.Fprintf(flag.CommandLine.Output(), "spidercob: unknown command %q\n", flag.Arg(0))
+		flag.Usage()
+		os.Exit(2)
+	}
 
 	// Checked before any config/store I/O -- "spidercob -version" must
 	// never require a config file to exist (issue #49).
