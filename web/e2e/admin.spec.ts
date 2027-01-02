@@ -227,6 +227,41 @@ test.describe('signed-in admin', () => {
     await expect(adminRow.getByRole('cell', { name: '—', exact: true })).toBeVisible()
   })
 
+  for (const { missing, groupValue, nodeValue, methodsValue, message } of [
+    { missing: 'Node', groupValue: 'admin', nodeValue: '', methodsValue: 'tools/list', message: 'Node is required.' },
+    { missing: 'Group', groupValue: '   ', nodeValue: 'echo', methodsValue: 'tools/list', message: 'Group is required.' },
+    { missing: 'Group and Node', groupValue: '', nodeValue: '', methodsValue: '', message: 'Group and Node are required.' },
+  ]) {
+    test(`blocks saving a draft rule missing ${missing}`, async ({ page }) => {
+      await openTab(page, 'Policies')
+      const rows = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'Remove', exact: true }) })
+      const add = page.getByRole('button', { name: 'Add rule' })
+      await expect(add).toBeVisible()
+      const ruleNumber = (await rows.count()) + 1
+      await add.click()
+      const draft = rows.nth(ruleNumber - 1)
+      const [group, node, methods] = [0, 1, 2].map((index) => draft.getByRole('textbox').nth(index))
+      await group.fill(groupValue)
+      await node.fill(nodeValue)
+      await methods.fill(methodsValue)
+
+      const submissions: string[] = []
+      page.on('request', (request) => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname === '/admin/policies') {
+          submissions.push(request.url())
+        }
+      })
+      await page.getByRole('button', { name: 'Save policy set' }).click()
+
+      await expect(page.getByText(`Rule ${ruleNumber}: ${message}`, { exact: true })).toBeVisible()
+      expect(submissions).toEqual([])
+      await expect(rows).toHaveCount(ruleNumber)
+      await expect(group).toHaveValue(groupValue)
+      await expect(node).toHaveValue(nodeValue)
+      await expect(methods).toHaveValue(methodsValue)
+    })
+  }
+
   test('omits empty policy restrictions and keeps the draft when saving fails', async ({ page }) => {
     const existingRule = {
       group: 'session-fixtures',
