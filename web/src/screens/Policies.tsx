@@ -116,6 +116,19 @@ export default function Policies() {
   )
 
   async function handleSave() {
+    for (const [i, rule] of draftRules.entries()) {
+      const missingGroup = !rule.group.trim()
+      const missingNode = !rule.node.trim()
+      if (missingGroup && missingNode) {
+        setError(`Rule ${i + 1}: Group and Node are required.`)
+        return
+      }
+      if (missingGroup || missingNode) {
+        setError(`Rule ${i + 1}: ${missingGroup ? 'Group' : 'Node'} is required.`)
+        return
+      }
+    }
+
     if (removedRules.length > 0) {
       const ok = window.confirm(
         `This will remove ${removedRules.length} existing rule(s) that grant/deny access today. Continue?`,
@@ -125,8 +138,7 @@ export default function Policies() {
     setSaving(true)
     setError(null)
     try {
-      const cleaned = draftRules.filter((r) => r.group.trim() && r.node.trim())
-      await replacePolicies(cleaned)
+      await replacePolicies(draftRules)
       await refresh()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'failed to save policies')
