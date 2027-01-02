@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 )
@@ -61,6 +62,10 @@ func ValidateNode(n Node) (Node, error) {
 	case TransportStreamableHTTP:
 		if n.UpstreamURL == "" {
 			return Node{}, fmt.Errorf("node %s: streamable_http nodes need upstream_url", n.Name)
+		}
+		u, err := url.Parse(n.UpstreamURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return Node{}, fmt.Errorf("node %s: upstream_url must be an absolute http or https URL with a host", n.Name)
 		}
 	case TransportStdio:
 		if n.Command == "" {

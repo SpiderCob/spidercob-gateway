@@ -117,3 +117,35 @@ func TestValidateNode_DefaultsEmptyTransportToStreamableHTTP(t *testing.T) {
 		t.Fatalf("Transport = %q, want %q", got.Transport, TransportStreamableHTTP)
 	}
 }
+
+func TestValidateNode_HTTPUpstreamURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		url     string
+		wantErr bool
+	}{
+		{"http", "http://localhost:3001/mcp", false},
+		{"https", "https://example.com/mcp", false},
+		{"relative path", "mcp", true},
+		{"missing scheme", "example.com/mcp", true},
+		{"scheme-relative", "//example.com/mcp", true},
+		{"ftp", "ftp://example.com/mcp", true},
+		{"file", "file:///etc/passwd", true},
+		{"missing http host", "http://", true},
+		{"missing https host", "https:///mcp", true},
+		{"port without hostname", "http://:3001/mcp", true},
+		{"malformed URL", "https://[::1/mcp", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			n := Node{Name: "jira", Transport: TransportStreamableHTTP, UpstreamURL: c.url}
+			got, err := ValidateNode(n)
+			if (err != nil) != c.wantErr {
+				t.Fatalf("ValidateNode with upstream_url %q: err = %v, want error = %t", c.url, err, c.wantErr)
+			}
+			if !c.wantErr && got.UpstreamURL != c.url {
+				t.Fatalf("UpstreamURL = %q, want %q", got.UpstreamURL, c.url)
+			}
+		})
+	}
+}

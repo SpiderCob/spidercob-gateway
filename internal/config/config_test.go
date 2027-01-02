@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -49,6 +50,13 @@ func TestLoad_StreamableHTTPNodeRequiresUpstreamURL(t *testing.T) {
 	path := writeConfig(t, `{"nodes":[{"name":"jira"}]}`)
 	if _, err := Load(path); err == nil {
 		t.Fatal("expected an error for a streamable_http node with no upstream_url, got nil")
+	}
+}
+
+func TestLoad_NodeRejectsRelativeUpstreamURL(t *testing.T) {
+	path := writeConfig(t, `{"nodes":[{"name":"jira","upstream_url":"mcp"}]}`)
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "upstream_url") {
+		t.Fatalf("Load: err = %v, want an upstream_url validation error", err)
 	}
 }
 

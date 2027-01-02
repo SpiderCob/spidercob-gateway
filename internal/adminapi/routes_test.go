@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"time"
 
+	"github.com/SpiderCob/spidercob-gateway/internal/config"
 	"github.com/SpiderCob/spidercob-gateway/internal/identity"
 	"github.com/SpiderCob/spidercob-gateway/internal/store"
 	"github.com/SpiderCob/spidercob-gateway/internal/uisession"
@@ -624,6 +627,43 @@ func TestCreateNode_MissingUpstreamURLRejected(t *testing.T) {
 	rec := fullyAuthedRequest(api, "POST", "/admin/nodes", body)
 	if rec.Code != 400 {
 		t.Fatalf("status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCreateNode_HTTPUpstreamURL(t *testing.T) {
+	cases := []struct {
+		name       string
+		transport  string
+		url        string
+		wantStatus int
+	}{
+		{"http", config.TransportStreamableHTTP, "http://localhost:3001/mcp", http.StatusCreated},
+		{"https", config.TransportStreamableHTTP, "https://example.com/mcp", http.StatusCreated},
+		{"relative path", config.TransportStreamableHTTP, "mcp", http.StatusBadRequest},
+		{"relative path with default transport", "", "mcp", http.StatusBadRequest},
+		{"missing scheme", config.TransportStreamableHTTP, "example.com/mcp", http.StatusBadRequest},
+		{"ftp", config.TransportStreamableHTTP, "ftp://example.com/mcp", http.StatusBadRequest},
+		{"file", config.TransportStreamableHTTP, "file:///etc/passwd", http.StatusBadRequest},
+		{"missing http host", config.TransportStreamableHTTP, "http://", http.StatusBadRequest},
+		{"missing https host", config.TransportStreamableHTTP, "https:///mcp", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			api, s := newTestAdminAPI(t, validAdminAuthn(), adminIntrospector())
+			body, _ := json.Marshal(createNodeRequest{Name: "jira", Transport: c.transport, UpstreamURL: c.url})
+			rec := fullyAuthedRequest(api, "POST", "/admin/nodes", body)
+			if rec.Code != c.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %s", rec.Code, c.wantStatus, rec.Body.String())
+			}
+			if c.wantStatus == http.StatusBadRequest {
+				if !strings.Contains(rec.Body.String(), "upstream_url") {
+					t.Fatalf("expected upstream_url validation error, got %s", rec.Body.String())
+				}
+				if _, err := s.GetNodeByName(t.Context(), "jira"); !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("rejected node lookup: err = %v, want %v", err, store.ErrNotFound)
+				}
+			}
+		})
 	}
 }
 
